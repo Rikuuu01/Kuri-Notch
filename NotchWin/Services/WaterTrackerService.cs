@@ -14,6 +14,8 @@ namespace NotchWin.Services
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
             "NotchWin"
         );
+        private static readonly JsonSerializerOptions _writeIndentedOptions = new() { WriteIndented = true };
+
         private static readonly string FilePath = Path.Combine(DataDirectory, "water_state.json");
 
         private WaterTrackerState _state = new();
@@ -134,7 +136,7 @@ namespace NotchWin.Services
                 try
                 {
                     Directory.CreateDirectory(DataDirectory);
-                    string json = JsonSerializer.Serialize(_state, new JsonSerializerOptions { WriteIndented = true });
+                    string json = JsonSerializer.Serialize(_state, _writeIndentedOptions);
                     File.WriteAllText(FilePath, json);
                 }
                 catch (Exception ex)
@@ -148,7 +150,7 @@ namespace NotchWin.Services
         {
             if (_isDisposed) return;
             _tickerTimer?.Dispose();
-            _tickerTimer = new Timer(OnTick, null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
+            _tickerTimer = new Timer(OnTick, null, TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(10));
         }
 
         private void OnTick(object? _)
@@ -171,8 +173,8 @@ namespace NotchWin.Services
                 if (!idle)
                 {
                     // User is actively working in front of the screen
-                    _state.CurrentSittingSeconds++;
-                    _state.TotalSittingSecondsToday++;
+                    _state.CurrentSittingSeconds += 10;
+                    _state.TotalSittingSecondsToday += 10;
                     if (_state.CurrentSittingSeconds > _state.LongestSessionSecondsToday)
                     {
                         _state.LongestSessionSecondsToday = _state.CurrentSittingSeconds;
@@ -209,8 +211,8 @@ namespace NotchWin.Services
                     }
                 }
 
-                // Periodic auto-save every 60 seconds
-                if (++_saveCounter >= 60)
+                // Periodic auto-save every 60 seconds (6 * 10s)
+                if (++_saveCounter >= 6)
                 {
                     _saveCounter = 0;
                     shouldSave = true;

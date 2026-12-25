@@ -19,6 +19,8 @@ namespace NotchWin.Services.Notifications
         private Timer? _pollTimer;
         private bool _isDisposed;
         private bool _isRunning;
+        private bool _baselineLoaded;
+        private DateTime _lastQueryUtc = DateTime.MinValue;
 
         public event EventHandler<WindowsNotificationModel>? NotificationReceived;
 
@@ -70,8 +72,9 @@ namespace NotchWin.Services.Notifications
 
                 _pollTimer = new Timer(_ =>
                 {
+                    if ((DateTime.UtcNow - _lastQueryUtc).TotalMilliseconds < 3000) return;
                     QueryNewNotifications();
-                }, null, 400, 400);
+                }, null, 4000, 4000);
 
                 _isRunning = true;
             }
@@ -151,6 +154,7 @@ namespace NotchWin.Services.Notifications
                         long arrival = WinSqlite3Native.sqlite3_column_int64(stmt, 1);
                         _knownToasts[id] = arrival;
                     }
+                    _baselineLoaded = true;
                     Log.Information("[WindowsNotificationService] Started. Loaded {Count} baseline toasts.", _knownToasts.Count);
                 }
             }
@@ -168,6 +172,7 @@ namespace NotchWin.Services.Notifications
         private void QueryNewNotifications()
         {
             if (_isDisposed || !_isRunning) return;
+            _lastQueryUtc = DateTime.UtcNow;
 
             IntPtr db = IntPtr.Zero;
             IntPtr stmt = IntPtr.Zero;
@@ -285,6 +290,23 @@ namespace NotchWin.Services.Notifications
                         {
                             _knownToasts.Remove(id);
                         }
+                    }
+
+                    // If startup baseline failed to load due to a transient DB lock, treat this first successful scan as baseline
+                    if (!_baselineLoaded)
+                    {
+                        _baselineLoaded = true;
+                        Log.Information("[WindowsNotificationService] Late baseline initialized with {Count} existing toasts (suppressed replay).", _knownToasts.Count);
+                        return;
+                    }
+
+                    // Cap burst per poll tick to prevent notification overload after wake/reconnect
+                    const int MaxToastsPerPoll = 5;
+                    if (newItems.Count > MaxToastsPerPoll)
+                    {
+                        int dropped = newItems.Count - MaxToastsPerPoll;
+                        newItems = newItems.GetRange(dropped, MaxToastsPerPoll);
+                        Log.Information("[WindowsNotificationService] Coalesced notification burst: dropped {Dropped} older items, keeping latest {Kept}.", dropped, MaxToastsPerPoll);
                     }
 
                     // Dispatch all new/updated notifications

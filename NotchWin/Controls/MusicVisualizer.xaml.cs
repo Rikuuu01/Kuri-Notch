@@ -116,6 +116,7 @@ namespace NotchWin.Controls
             _isAnimating = true;
 
             var ease = new SineEase { EasingMode = EasingMode.EaseInOut };
+            ease.Freeze();
 
             // Bar 2 (Center): The primary beat driver radiating from the center
             var animCenter = new DoubleAnimation
@@ -127,6 +128,7 @@ namespace NotchWin.Controls
                 RepeatBehavior = RepeatBehavior.Forever,
                 EasingFunction = ease
             };
+            Timeline.SetDesiredFrameRate(animCenter, 24);
 
             // Bar 1 (Left): Outward harmonic wave
             var animLeft = new DoubleAnimation
@@ -138,6 +140,7 @@ namespace NotchWin.Controls
                 RepeatBehavior = RepeatBehavior.Forever,
                 EasingFunction = ease
             };
+            Timeline.SetDesiredFrameRate(animLeft, 24);
 
             // Bar 3 (Right): Outward harmonic wave
             var animRight = new DoubleAnimation
@@ -149,6 +152,7 @@ namespace NotchWin.Controls
                 RepeatBehavior = RepeatBehavior.Forever,
                 EasingFunction = ease
             };
+            Timeline.SetDesiredFrameRate(animRight, 24);
 
             Bar2Scale.BeginAnimation(ScaleTransform.ScaleYProperty, animCenter);
             Bar1Scale.BeginAnimation(ScaleTransform.ScaleYProperty, animLeft);

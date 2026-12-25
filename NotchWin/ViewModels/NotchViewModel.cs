@@ -46,7 +46,7 @@ namespace NotchWin.ViewModels
         public const double ExpandedLyricsWidth = 540.0;
 
         public const double ExpandedWeatherWidth = 620.0;
-        public const double MaxCollapsedLyricsWidth = 420.0;
+        public const double MaxCollapsedLyricsWidth = 480.0;
 
         public const double ExpandedHeight = 264.0;
 
@@ -55,6 +55,7 @@ namespace NotchWin.ViewModels
         public const double ExpandedMediaHeight = 248.0;
         public const double ExpandedMediaPickerHeight = 326.0;
         public const double ExpandedScreenTimeHeight = 374.0;
+        public const double ExpandedTranslateHeight = 294.0;
 
         public const double ExpandedWeatherHeight = 300.0;
 
@@ -495,8 +496,64 @@ namespace NotchWin.ViewModels
         private readonly IWindowsNotificationService _windowsNotificationService;
         private readonly IKeyboardLockService _keyboardLockService;
         private bool _isBrightnessInitialized;
+        private const int MaxNotificationQueueSize = 5;
+        private static readonly TimeSpan NotificationDedupeWindow = TimeSpan.FromSeconds(4);
         private readonly System.Collections.Generic.Queue<NotificationBannerItem> _notificationQueue = new();
+        private readonly System.Collections.Generic.Dictionary<string, DateTime> _recentNotificationKeys = new(StringComparer.OrdinalIgnoreCase);
         private DispatcherTimer? _notificationDropdownTimer;
+        private DispatcherTimer? _queueAdvanceTimer;
+
+        [ObservableProperty]
+        private int _notificationQueueCount;
+
+        public bool HasStackedNotifications => NotificationQueueCount > 0;
+        public bool HasMultiStackedNotifications => NotificationQueueCount > 1;
+        public string NotificationQueueBadgeText => NotificationQueueCount > 0 ? $"+{NotificationQueueCount}" : string.Empty;
+
+        public bool HasSecondNotification => NotificationQueueCount >= 1;
+        public bool HasBottomStack => NotificationQueueCount >= 2;
+        public bool HasBottomMultiStack => NotificationQueueCount >= 3;
+        public string BottomStackBadgeText => NotificationQueueCount >= 2 ? $"+{NotificationQueueCount - 1}" : string.Empty;
+
+        partial void OnNotificationQueueCountChanged(int value)
+        {
+            OnPropertyChanged(nameof(HasStackedNotifications));
+            OnPropertyChanged(nameof(HasMultiStackedNotifications));
+            OnPropertyChanged(nameof(NotificationQueueBadgeText));
+            OnPropertyChanged(nameof(HasSecondNotification));
+            OnPropertyChanged(nameof(HasBottomStack));
+            OnPropertyChanged(nameof(HasBottomMultiStack));
+            OnPropertyChanged(nameof(BottomStackBadgeText));
+
+            if (IsNotificationDropdownActive && CurrentState == NotchState.Collapsed)
+            {
+                UpdateGeometryForState(CurrentState);
+                StateAnimationRequested?.Invoke(this, EventArgs.Empty);
+            }
+        }
+
+        [ObservableProperty]
+        private bool _isDoNotDisturbEnabled;
+
+        [RelayCommand]
+        private void ToggleDoNotDisturb()
+        {
+            IsDoNotDisturbEnabled = !IsDoNotDisturbEnabled;
+            var s = _settingsService.CurrentSettings;
+            s.IsDoNotDisturbEnabled = IsDoNotDisturbEnabled;
+            _ = _settingsService.SaveAsync(s);
+
+            TriggerTransientNotification(
+                "\U0001F319",
+                L10n["Settings.DndTitle"] ?? "Do Not Disturb",
+                IsDoNotDisturbEnabled ? (L10n["Notification.DndOn"] ?? "DND active") : (L10n["Notification.DndOff"] ?? "DND off"),
+                durationMs: 2500,
+                bypassDnd: true
+            );
+        }
+
+        public event EventHandler? NotificationStackedPulseRequested;
+        public event EventHandler? NotificationAdvancedRequested;
         private readonly IUpdateService _updateService;
         public IUpdateService UpdateService => _updateService;
         private bool _isUpdateIgnoredForSession;
@@ -525,6 +582,7 @@ namespace NotchWin.ViewModels
         public ClockViewModel Clock { get; }
 
         public NotificationViewModel Notification { get; }
+        public NotificationViewModel SecondNotification { get; }
 
         public SystemHealthViewModel SystemHealth { get; }
 
@@ -549,6 +607,10 @@ namespace NotchWin.ViewModels
         public IScreenTimeService ScreenTimeService { get; }
 
         public ScreenTimeViewModel ScreenTime { get; }
+
+        public ITranslationService TranslationService { get; }
+
+        public TranslateViewModel Translate { get; }
 
         public ShortcutViewModel Shortcuts { get; }
 
@@ -613,6 +675,8 @@ namespace NotchWin.ViewModels
         [NotifyPropertyChangedFor(nameof(IsClipboardActive))]
 
         [NotifyPropertyChangedFor(nameof(IsTimerActive))]
+
+        [NotifyPropertyChangedFor(nameof(IsTranslateActive))]
 
         [NotifyPropertyChangedFor(nameof(CurrentSlideTitle))]
         [NotifyPropertyChangedFor(nameof(CurrentActiveModuleId))]
@@ -680,6 +744,10 @@ namespace NotchWin.ViewModels
 
         public int ScreenTimeSlideIndex => GetSlideIndex("screentime");
 
+        public bool IsTranslateActive => CurrentActiveModuleId == "translate";
+
+        public int TranslateSlideIndex => GetSlideIndex("translate");
+
 
 
         public int HomeSlideIndex => GetSlideIndex("home");
@@ -723,6 +791,7 @@ namespace NotchWin.ViewModels
             "timer" => L10n["Header.TimerStopwatch"],
             "shelf" => L10n["Header.Shelf"],
             "screentime" => L10n["Header.ScreenTime"],
+            "translate" => L10n["Header.Translate"],
             _ => "KURI"
         };
 
@@ -1848,7 +1917,13 @@ namespace NotchWin.ViewModels
 
             WidgetHost = new WidgetHost();
 
-            Media = new MediaViewModel(_mediaService, _settingsService);
+            Media = new MediaViewModel(_mediaService, _settingsService)
+            {
+                ShouldRenderHighFrequency = () =>
+                    IsNotchVisible &&
+                    ((CurrentState == NotchState.Expanded && IsMediaActive) ||
+                     (CurrentState == NotchState.Collapsed && WidgetHost.CurrentWidgetType == WidgetType.Media))
+            };
 
             Volume = new VolumeViewModel(_volumeService);
 
@@ -1859,6 +1934,7 @@ namespace NotchWin.ViewModels
             Clock = new ClockViewModel();
 
             Notification = new NotificationViewModel();
+            SecondNotification = new NotificationViewModel();
 
             SystemHealth = new SystemHealthViewModel(_systemMonitorService);
 
@@ -1927,6 +2003,8 @@ namespace NotchWin.ViewModels
             ScreenTime = new ScreenTimeViewModel(ScreenTimeService);
             ScreenTimeService.IsEnabled = _settingsService.CurrentSettings.IsScreenTimeEnabled;
             ScreenTimeService.IdleThresholdSeconds = _settingsService.CurrentSettings.ScreenTimeIdleSeconds;
+            TranslationService = new TranslationService();
+            Translate = new TranslateViewModel(TranslationService, _settingsService);
 
             PhoneShare.ToastRequested += (s, toast) => TriggerTransientNotification(toast.Icon, toast.Title, toast.Message);
 
@@ -2261,22 +2339,22 @@ namespace NotchWin.ViewModels
 
 
 
-            _ = _brightnessService.InitializeAsync().ContinueWith(_ =>
-
+            // Deferred startup (Tier 2): run non-critical WMI, privacy, folder discovery & HTTP after UI appears
+            _ = Task.Delay(700).ContinueWith(_ =>
             {
-
-                Application.Current?.Dispatcher.Invoke(() =>
-
+                Application.Current?.Dispatcher.BeginInvoke(() =>
                 {
-
-                    OnPropertyChanged(nameof(IsBrightnessSupported));
-
-                    OnPropertyChanged(nameof(ScreenBrightnessPercent));
-
-                    _isBrightnessInitialized = true;
-
+                    _initialStartupComplete = true;
+                    var cur = _settingsService.CurrentSettings;
+                    if (cur.IsDownloadMonitorEnabled) _downloadService.Start();
+                    if (cur.IsWeatherEnabled)
+                    {
+                        _ = _weatherService.RefreshAsync(cur.WeatherCity, cur.WeatherLatitude, cur.WeatherLongitude, cur.IsFahrenheit);
+                        _weatherService.StartPeriodicUpdates();
+                    }
+                    _privacyService.Start();
+                    InitializeBrightnessAsync();
                 });
-
             });
 
             _keyboardLockService.CapsLockChanged += (s, isOn) =>
@@ -2323,7 +2401,7 @@ namespace NotchWin.ViewModels
 
             };
 
-            _privacyService.Start();
+            // PrivacyService.Start() dipanggil pada Tier 2 deferred startup (~700ms setelah UI tampil)
 
 
 
@@ -2408,8 +2486,6 @@ namespace NotchWin.ViewModels
                 _fullscreenDetector.Start();
 
             }
-
-
 
             // Display changes
             _displayService.DisplayConfigurationChanged += (s, e) =>
@@ -2609,7 +2685,7 @@ namespace NotchWin.ViewModels
 
 
 
-                TriggerTransientNotification("\u23F1\uFE0F", L10n["Notification.TimerFinishedTitle"], L10n["Notification.TimerFinishedDesc"]);
+                TriggerTransientNotification("\u23F1\uFE0F", L10n["Notification.TimerFinishedTitle"], L10n["Notification.TimerFinishedDesc"], bypassDnd: true);
 
             };
 
@@ -2675,7 +2751,7 @@ namespace NotchWin.ViewModels
 
 
 
-                    TriggerTransientNotification("\u23F0", "Alarm Pengingat", item.Text);
+                    TriggerTransientNotification("\u23F0", "Alarm Pengingat", item.Text, bypassDnd: true);
 
                     if (item.IsAlarmEnabled)
 
@@ -2930,10 +3006,17 @@ namespace NotchWin.ViewModels
 
 
 
-            if (settings.IsDownloadMonitorEnabled) _downloadService.Start();
+            if (_initialStartupComplete)
+            {
+                if (settings.IsDownloadMonitorEnabled) _downloadService.Start();
+                else _downloadService.Stop();
+            }
+            else if (!settings.IsDownloadMonitorEnabled)
+            {
+                _downloadService.Stop();
+            }
 
-            else _downloadService.Stop();
-
+            IsDoNotDisturbEnabled = settings.IsDoNotDisturbEnabled;
             if (settings.IsWindowsNotificationSyncEnabled) _windowsNotificationService.Start();
             else _windowsNotificationService.Stop();
 
@@ -2971,6 +3054,13 @@ namespace NotchWin.ViewModels
                     _activeModuleIds.Add(mod.Id.ToLowerInvariant());
                 }
             }
+            foreach (var def in AppSettings.GetDefaultNavbarModules())
+            {
+                if (!modules.Any(m => string.Equals(m.Id, def.Id, StringComparison.OrdinalIgnoreCase)) && def.IsEnabled)
+                {
+                    _activeModuleIds.Add(def.Id.ToLowerInvariant());
+                }
+            }
             if (!_activeModuleIds.Contains("home"))
             {
                 _activeModuleIds.Insert(0, "home");
@@ -2998,6 +3088,9 @@ namespace NotchWin.ViewModels
             OnPropertyChanged(nameof(ShelfSlideIndex));
             OnPropertyChanged(nameof(IsScreenTimeActive));
             OnPropertyChanged(nameof(ScreenTimeSlideIndex));
+            OnPropertyChanged(nameof(IsTranslateActive));
+            OnPropertyChanged(nameof(TranslateSlideIndex));
+            Translate?.UpdateEngineBadge();
             OnPropertyChanged(nameof(IsHomeActive));
             OnPropertyChanged(nameof(IsControlCenterActive));
             OnPropertyChanged(nameof(IsMediaActive));
@@ -3050,21 +3143,16 @@ namespace NotchWin.ViewModels
 
 
             if (settings.IsWeatherEnabled)
-
             {
-
-                _ = _weatherService.RefreshAsync(settings.WeatherCity, settings.WeatherLatitude, settings.WeatherLongitude, settings.IsFahrenheit);
-
-                _weatherService.StartPeriodicUpdates();
-
+                if (_initialStartupComplete)
+                {
+                    _ = _weatherService.RefreshAsync(settings.WeatherCity, settings.WeatherLatitude, settings.WeatherLongitude, settings.IsFahrenheit);
+                    _weatherService.StartPeriodicUpdates();
+                }
             }
-
             else
-
             {
-
                 _weatherService.StopPeriodicUpdates();
-
             }
 
 
@@ -3269,17 +3357,10 @@ namespace NotchWin.ViewModels
 
             CancelPendingSlimBarPeekClose();
 
-
-
             if (CurrentState != NotchState.Collapsed)
-
             {
-
                 Collapse();
-
             }
-
-
 
             IsSlimBarPeekActive = true;
 
@@ -3287,7 +3368,7 @@ namespace NotchWin.ViewModels
 
             VisibilityChanged?.Invoke(this, EventArgs.Empty);
 
-            Log.Debug("Fullscreen slim bar hover: opening notch peek.");
+            Log.Debug("Slim bar hover: opening collapsed notch peek (Fullscreen={Fullscreen}).", IsFullscreenActive);
 
         }
 
@@ -3442,25 +3523,20 @@ namespace NotchWin.ViewModels
             // Alarm minum aktif atau sedang disembunyikan ke slim bar: hover tidak boleh membuka notch.
 
             if (Notification.IsWaterAlarm) return;
-            if (IsNotificationDropdownActive) return;
             if (IsSlimBarVisible || IsManuallyHidden) return;
 
 
 
             // Khusus peek dari slim bar saat fullscreen: hover hanya mempertahankan
-
-            // pill notch dan memberi feedback stretch. Panel penuh baru terbuka
-
-            // lewat klik pill (OnPillClicked). Di notch biasa, hover tetap expand.
-
+            // pill notch dan memberi feedback stretch; panel penuh dibuka lewat klik.
+            // Saat mode Hide manual di desktop (non-fullscreen), hover langsung membuka panel.
             if (IsSlimBarPeekActive)
-
             {
-
-                HoverStretchChanged?.Invoke(this, true);
-
-                return;
-
+                if (IsFullscreenActive || CurrentState != NotchState.Collapsed)
+                {
+                    HoverStretchChanged?.Invoke(this, true);
+                    return;
+                }
             }
 
 
@@ -3468,6 +3544,11 @@ namespace NotchWin.ViewModels
             if (CurrentState == NotchState.Collapsed)
 
             {
+                if (IsNotificationDropdownActive)
+                {
+                    Expand();
+                    return;
+                }
 
                 ScheduleDelayedExpand();
 
@@ -3477,12 +3558,27 @@ namespace NotchWin.ViewModels
 
 
 
+        private bool _initialStartupComplete;
+
+        private void InitializeBrightnessAsync()
+        {
+            _ = _brightnessService.InitializeAsync().ContinueWith(_ =>
+            {
+                Application.Current?.Dispatcher.BeginInvoke(() =>
+                {
+                    OnPropertyChanged(nameof(IsBrightnessSupported));
+                    OnPropertyChanged(nameof(ScreenBrightnessPercent));
+                    _isBrightnessInitialized = true;
+                });
+            });
+        }
+
         [RelayCommand]
         public void OnMouseLeave()
         {
             CancelPendingExpand();
 
-            Log.Information("[ViewModel] OnMouseLeave: State={State}, IsLocked={Locked}, Picker={Picker}",
+            Log.Debug("[ViewModel] OnMouseLeave: State={State}, IsLocked={Locked}, Picker={Picker}",
                 CurrentState, IsLockedExpanded, (Volume != null && Volume.IsDevicePickerOpen) || (Media != null && Media.IsLyricsVersionPickerOpen));
 
             if (IsLockedExpanded || (Volume != null && Volume.IsDevicePickerOpen) || (Media != null && Media.IsLyricsVersionPickerOpen))
@@ -3687,6 +3783,7 @@ namespace NotchWin.ViewModels
             {
                 ScreenTime.IsUiActive = false;
             }
+            MemoryManagementService.Instance.TrimMemory("Collapse");
 
             if (Volume != null)
 
@@ -4174,6 +4271,14 @@ namespace NotchWin.ViewModels
 
                 }
 
+                else if (IsTranslateActive || CurrentSlideIndex == TranslateSlideIndex)
+
+                {
+
+                    TargetHeight = ExpandedTranslateHeight;
+
+                }
+
                 else
 
                 {
@@ -4292,7 +4397,7 @@ namespace NotchWin.ViewModels
                 if (IsNotificationDropdownActive)
                 {
                     TargetWidth = Math.Max(collapsedWidth, 420.0);
-                    TargetHeight = 100.0;
+                    TargetHeight = NotificationQueueCount >= 2 ? 180.0 : (NotificationQueueCount == 1 ? 170.0 : 100.0);
                     TargetCornerRadius = 22.0;
                 }
                 else
@@ -4372,9 +4477,19 @@ namespace NotchWin.ViewModels
 
         }
 
+        public void RefreshFullscreenCheck()
+        {
+            _fullscreenDetector.RefreshNow();
+        }
+
         private void OnWindowsNotificationReceived(object? sender, WindowsNotificationModel item)
         {
             if (!_settingsService.CurrentSettings.IsWindowsNotificationSyncEnabled) return;
+            if (IsDoNotDisturbEnabled && !item.AppId.Contains("WindowsAlarms", StringComparison.OrdinalIgnoreCase))
+            {
+                Log.Debug("[NotchViewModel] DND active -> ignored Windows toast from {AppId}", item.AppId);
+                return;
+            }
 
             Application.Current?.Dispatcher.InvokeAsync(() =>
             {
@@ -4465,7 +4580,7 @@ namespace NotchWin.ViewModels
             });
         }
 
-        public void TriggerTransientNotification(string icon, string title, string msg, int durationMs = 0, bool isPrayer = false)
+        public void TriggerTransientNotification(string icon, string title, string msg, int durationMs = 0, bool isPrayer = false, bool bypassDnd = false)
 
         {
 
@@ -4507,23 +4622,137 @@ namespace NotchWin.ViewModels
                 BrandColor = brandColor,
                 TimestampText = L10n["Notification.TimestampNow"] ?? "now",
                 DurationMs = effectiveDurationMs,
-                IsPrayer = isPrayer
+                IsPrayer = isPrayer,
+                BypassDnd = bypassDnd || isPrayer
             };
 
             TriggerNotificationBanner(bannerItem);
 
         }
 
+        private void SyncSecondNotificationPreview()
+        {
+            if (_notificationQueue.Count > 0)
+            {
+                var next = _notificationQueue.Peek();
+                SecondNotification.SetBanner(
+                    appName: next.AppName,
+                    title: next.Title,
+                    message: next.Message,
+                    icon: next.Icon,
+                    imagePath: next.ImagePath,
+                    appType: next.AppType,
+                    brandColorHex: next.BrandColor,
+                    timestampText: next.TimestampText,
+                    isPrayer: next.IsPrayer,
+                    isWaterAlarm: next.IsWaterAlarm,
+                    isUpdateNotice: next.IsUpdateNotice,
+                    updateData: next.UpdateData
+                );
+            }
+        }
+
+        private static string NormalizeSingleLineText(string? text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return string.Empty;
+            return text.Replace("\r\n", " ").Replace('\n', ' ').Replace('\r', ' ').Replace('\t', ' ').Trim();
+        }
+
+        private bool IsDuplicateRecentNotification(NotificationBannerItem item)
+        {
+            if (item.IsWaterAlarm || item.IsUpdateNotice) return false;
+
+            string key = $"{item.AppName}|{item.Title}|{item.Message}";
+            var now = DateTime.UtcNow;
+
+            if (_recentNotificationKeys.TryGetValue(key, out DateTime lastSeen) &&
+                (now - lastSeen) < NotificationDedupeWindow)
+            {
+                return true;
+            }
+
+            _recentNotificationKeys[key] = now;
+
+            if (_recentNotificationKeys.Count > 32)
+            {
+                var expired = new System.Collections.Generic.List<string>();
+                foreach (var kvp in _recentNotificationKeys)
+                {
+                    if ((now - kvp.Value) >= NotificationDedupeWindow)
+                    {
+                        expired.Add(kvp.Key);
+                    }
+                }
+                foreach (var k in expired)
+                {
+                    _recentNotificationKeys.Remove(k);
+                }
+            }
+
+            return false;
+        }
+
+        private void EnqueueNotificationWithCap(NotificationBannerItem item)
+        {
+            // Coalesce matching AppName+Title already waiting in queue, and cap queue size
+            var retained = new System.Collections.Generic.List<NotificationBannerItem>(_notificationQueue.Count);
+            while (_notificationQueue.Count > 0)
+            {
+                var existing = _notificationQueue.Dequeue();
+                bool sameThread = !item.IsWaterAlarm && !item.IsUpdateNotice &&
+                                  !existing.IsWaterAlarm && !existing.IsUpdateNotice &&
+                                  string.Equals(existing.AppName, item.AppName, StringComparison.OrdinalIgnoreCase) &&
+                                  string.Equals(existing.Title, item.Title, StringComparison.OrdinalIgnoreCase);
+                if (!sameThread)
+                {
+                    retained.Add(existing);
+                }
+            }
+
+            while (retained.Count >= MaxNotificationQueueSize)
+            {
+                int dropIdx = retained.FindIndex(x => !x.IsWaterAlarm && !x.IsUpdateNotice);
+                if (dropIdx < 0) dropIdx = 0;
+                retained.RemoveAt(dropIdx);
+            }
+
+            foreach (var existing in retained)
+            {
+                _notificationQueue.Enqueue(existing);
+            }
+            _notificationQueue.Enqueue(item);
+        }
+
         public void TriggerNotificationBanner(NotificationBannerItem item)
         {
+            bool isExemptFromDnd = item.IsPrayer || item.IsWaterAlarm || item.IsUpdateNotice || item.BypassDnd;
+            if (IsDoNotDisturbEnabled && !isExemptFromDnd)
+            {
+                Log.Debug("[NotchViewModel] DND active -> suppressed notification: [{App}] {Title}", item.AppName, item.Title);
+                return;
+            }
+
             var app = Application.Current;
             if (app == null || app.Dispatcher == null || app.Dispatcher.HasShutdownStarted) return;
 
             Action action = () =>
             {
+                item.AppName = NormalizeSingleLineText(item.AppName);
+                item.Title = NormalizeSingleLineText(item.Title);
+                item.Message = NormalizeSingleLineText(item.Message);
+
+                if (IsDuplicateRecentNotification(item))
+                {
+                    Log.Debug("[NotchViewModel] Suppressed duplicate notification: [{App}] {Title}", item.AppName, item.Title);
+                    return;
+                }
+
                 if (IsNotificationDropdownActive)
                 {
-                    _notificationQueue.Enqueue(item);
+                    EnqueueNotificationWithCap(item);
+                    SyncSecondNotificationPreview();
+                    NotificationQueueCount = _notificationQueue.Count;
+                    NotificationStackedPulseRequested?.Invoke(this, EventArgs.Empty);
                     Log.Information("[NotchViewModel] Notification enqueued (Queue count: {Count}): [{App}] {Title}", _notificationQueue.Count, item.AppName, item.Title);
                     return;
                 }
@@ -4558,7 +4787,9 @@ namespace NotchWin.ViewModels
                 updateData: item.UpdateData
             );
 
+            SyncSecondNotificationPreview();
             IsNotificationDropdownActive = true;
+            NotificationQueueCount = _notificationQueue.Count;
 
             MascotState mascotAlert = item.IsPrayer ? MascotState.Adzan : item.Icon switch
             {
@@ -4609,25 +4840,43 @@ namespace NotchWin.ViewModels
         {
             if (IsUpdateDownloading) return;
 
+            _notificationDropdownTimer?.Stop();
+            _queueAdvanceTimer?.Stop();
+
             if (_notificationQueue.Count > 0)
             {
                 var next = _notificationQueue.Dequeue();
+                SyncSecondNotificationPreview();
+                NotificationQueueCount = _notificationQueue.Count;
                 int settingSec = _settingsService?.CurrentSettings?.NotificationDurationSeconds ?? 3;
                 next.DurationMs = _notificationQueue.Count > 0 ? Math.Min(2500, settingSec * 1000) : Math.Max(2500, settingSec * 1000);
 
-                var queueTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(80) };
-                queueTimer.Tick += (_, _) =>
+                if (_queueAdvanceTimer == null)
                 {
-                    queueTimer.Stop();
-                    DisplaySingleNotificationBanner(next);
-                };
-                queueTimer.Start();
+                    _queueAdvanceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(80) };
+                }
+
+                _queueAdvanceTimer.Tag = next;
+                _queueAdvanceTimer.Tick -= OnQueueAdvanceTimerTick;
+                _queueAdvanceTimer.Tick += OnQueueAdvanceTimerTick;
+                _queueAdvanceTimer.Start();
             }
             else
             {
-                _notificationDropdownTimer?.Stop();
+                NotificationQueueCount = 0;
                 IsNotificationDropdownActive = false;
                 PetCompanionService.Instance.ClearAlert();
+            }
+        }
+
+        private void OnQueueAdvanceTimerTick(object? sender, EventArgs e)
+        {
+            _queueAdvanceTimer?.Stop();
+            if (_queueAdvanceTimer?.Tag is NotificationBannerItem next)
+            {
+                _queueAdvanceTimer.Tag = null;
+                DisplaySingleNotificationBanner(next);
+                NotificationAdvancedRequested?.Invoke(this, EventArgs.Empty);
             }
         }
 

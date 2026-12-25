@@ -338,9 +338,8 @@ namespace NotchWin.ViewModels
             }
             else
             {
-                // Dynamic interval: 40ms (~25 fps Render priority) saat stopwatch aktif untuk centiseconds mulus,
-                // 80ms saat timer countdown aktif untuk deteksi detik yang presisi tanpa jeda/stuck.
-                _tickTimer.Interval = IsStopwatchRunning ? TimeSpan.FromMilliseconds(40) : TimeSpan.FromMilliseconds(80);
+                // Dynamic interval: 40ms (~25 fps Render priority) saat stopwatch aktif, 150ms saat countdown timer aktif
+                _tickTimer.Interval = IsStopwatchRunning ? TimeSpan.FromMilliseconds(40) : TimeSpan.FromMilliseconds(150);
             }
         }
     }

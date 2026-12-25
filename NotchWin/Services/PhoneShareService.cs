@@ -785,6 +785,7 @@ namespace NotchWin.Services
             var image = new BitmapImage();
             using var memory = new MemoryStream(png);
             image.BeginInit();
+            image.DecodePixelWidth = 240;
             image.CacheOption = BitmapCacheOption.OnLoad;
             image.StreamSource = memory;
             image.EndInit();

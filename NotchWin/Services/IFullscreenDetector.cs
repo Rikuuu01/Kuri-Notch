@@ -8,5 +8,6 @@ namespace NotchWin.Services
         event EventHandler<bool>? FullscreenChanged;
         void Start();
         void Stop();
+        void RefreshNow();
     }
 }

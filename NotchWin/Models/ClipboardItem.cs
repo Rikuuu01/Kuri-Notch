@@ -17,6 +17,7 @@ namespace NotchWin.Models
         public int ImageWidth { get; set; }
         public int ImageHeight { get; set; }
         public byte[]? ImageData { get; set; }
+        public string? ImageFilePath { get; set; }
 
         [JsonIgnore]
         private BitmapSource? _thumbnail;
@@ -26,28 +27,46 @@ namespace NotchWin.Models
         {
             get
             {
-                if (_thumbnail == null && ImageData != null && ImageData.Length > 0)
+                if (_thumbnail == null)
                 {
-                    try
+                    if (!string.IsNullOrEmpty(ImageFilePath) && File.Exists(ImageFilePath))
                     {
-                        using var ms = new MemoryStream(ImageData);
-                        var bmp = new BitmapImage();
-                        bmp.BeginInit();
-                        bmp.CacheOption = BitmapCacheOption.OnLoad;
-                        bmp.DecodePixelWidth = 160;
-                        bmp.StreamSource = ms;
-                        bmp.EndInit();
-                        bmp.Freeze();
-                        _thumbnail = bmp;
+                        try
+                        {
+                            var bmp = new BitmapImage();
+                            bmp.BeginInit();
+                            bmp.CacheOption = BitmapCacheOption.OnLoad;
+                            bmp.DecodePixelWidth = 160;
+                            bmp.UriSource = new Uri(ImageFilePath, UriKind.Absolute);
+                            bmp.EndInit();
+                            bmp.Freeze();
+                            _thumbnail = bmp;
+                        }
+                        catch { }
                     }
-                    catch { }
+                    else if (ImageData != null && ImageData.Length > 0)
+                    {
+                        try
+                        {
+                            using var ms = new MemoryStream(ImageData);
+                            var bmp = new BitmapImage();
+                            bmp.BeginInit();
+                            bmp.CacheOption = BitmapCacheOption.OnLoad;
+                            bmp.DecodePixelWidth = 160;
+                            bmp.StreamSource = ms;
+                            bmp.EndInit();
+                            bmp.Freeze();
+                            _thumbnail = bmp;
+                        }
+                        catch { }
+                    }
                 }
                 return _thumbnail;
             }
         }
 
         [JsonIgnore]
-        public bool IsImage => ContentType == "Image" && ImageData != null && ImageData.Length > 0;
+        public bool IsImage => ContentType == "Image" && ((!string.IsNullOrEmpty(ImageFilePath) && File.Exists(ImageFilePath)) || (ImageData != null && ImageData.Length > 0));
 
         [JsonIgnore]
         public bool IsText => ContentType == "Text";

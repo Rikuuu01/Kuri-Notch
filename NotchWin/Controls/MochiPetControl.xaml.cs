@@ -14,15 +14,16 @@ namespace NotchWin.Controls
         private readonly PetCompanionService _pet = PetCompanionService.Instance;
 
         private bool _isPressed;
+        private FrameworkElement? _activePetControl;
+        private PetStyle? _materializedStyle;
 
         public MochiPetControl()
         {
             InitializeComponent();
 
-            // Subscribe ke perubahan gaya maskot sejak inisialisasi agar instance di container
-            // collapsed selalu terbarui secara konsisten saat gaya diganti di Settings.
+            // Subscribe ke perubahan gaya/aktivasi maskot; instance kontrol visual hanya dibuat saat terlihat
             _pet.StyleChanged += Pet_StyleChanged;
-            UpdateStyleVisibility();
+            _pet.EnabledChanged += Pet_EnabledChanged;
 
             Loaded += OnLoaded;
             Unloaded += OnUnloaded;
@@ -33,15 +34,19 @@ namespace NotchWin.Controls
         {
             _pet.StyleChanged -= Pet_StyleChanged;
             _pet.StyleChanged += Pet_StyleChanged;
+            _pet.EnabledChanged -= Pet_EnabledChanged;
+            _pet.EnabledChanged += Pet_EnabledChanged;
 
-            UpdateStyleVisibility();
+            if (IsVisible)
+            {
+                UpdateStyleVisibility();
+            }
         }
 
         private void OnUnloaded(object sender, RoutedEventArgs e)
         {
             // Jangan unsubscribe _pet.StyleChanged di sini karena control ini menetap di NotchWindow.
-            // Saat ExpandedContentGrid collapse, WPF memanggil Unloaded pada child. Jika di-unhook di sini,
-            // maskot di header expand tidak akan menerima event StyleChanged ketika user mengganti maskot di Settings.
+            // Saat ExpandedContentGrid collapse, WPF memanggil Unloaded pada child.
         }
 
         private void OnIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
@@ -50,6 +55,8 @@ namespace NotchWin.Controls
             {
                 _pet.StyleChanged -= Pet_StyleChanged;
                 _pet.StyleChanged += Pet_StyleChanged;
+                _pet.EnabledChanged -= Pet_EnabledChanged;
+                _pet.EnabledChanged += Pet_EnabledChanged;
                 UpdateStyleVisibility();
             }
         }
@@ -59,30 +66,116 @@ namespace NotchWin.Controls
             Dispatcher.InvokeAsync(UpdateStyleVisibility);
         }
 
+        private void Pet_EnabledChanged(object? sender, bool isEnabled)
+        {
+            Dispatcher.InvokeAsync(() =>
+            {
+                if (!isEnabled)
+                {
+                    ClearActivePetControl();
+                }
+                else if (IsVisible)
+                {
+                    UpdateStyleVisibility();
+                }
+            });
+        }
+
         public void UpdateStyleVisibility()
         {
-            if (PastelMascot == null || AstroMascot == null || EggMascot == null || NotchEyes == null)
+            if (ActivePetHost == null)
             {
                 return;
             }
 
-            PastelMascot.Visibility = (_pet.Style == PetStyle.PastelMochi) ? Visibility.Visible : Visibility.Collapsed;
-            AstroMascot.Visibility = (_pet.Style == PetStyle.AstroMascot) ? Visibility.Visible : Visibility.Collapsed;
-            EggMascot.Visibility = (_pet.Style == PetStyle.EggMascot) ? Visibility.Visible : Visibility.Collapsed;
-            NotchEyes.Visibility = (_pet.Style == PetStyle.NotchEyes) ? Visibility.Visible : Visibility.Collapsed;
+            if (!_pet.IsEnabled)
+            {
+                ClearActivePetControl();
+                return;
+            }
+
+            PetStyle targetStyle = _pet.Style;
+            if (!IsVisible)
+            {
+                // Jangan bangun control baru saat slot tersembunyi; hapus jika gaya lama sudah usang
+                if (_materializedStyle.HasValue && _materializedStyle.Value != targetStyle)
+                {
+                    ClearActivePetControl();
+                }
+                return;
+            }
+
+            EnsureActivePetControl(targetStyle);
+        }
+
+        private void EnsureActivePetControl(PetStyle style)
+        {
+            if (ActivePetHost == null) return;
+            if (_activePetControl != null && _materializedStyle == style) return;
+
+            _activePetControl = style switch
+            {
+                PetStyle.AstroMascot => new AstroMascotControl
+                {
+                    Width = 28,
+                    Height = 20,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                },
+                PetStyle.EggMascot => new EggMascotControl
+                {
+                    Width = 28,
+                    Height = 20,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                },
+                PetStyle.NotchEyes => new NotchEyesControl
+                {
+                    IsCompact = true,
+                    Width = 28,
+                    Height = 20,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                },
+                _ => new MascotControl
+                {
+                    Width = 28,
+                    Height = 20,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                }
+            };
+
+            _materializedStyle = style;
+            ActivePetHost.Content = _activePetControl;
+        }
+
+        private void ClearActivePetControl()
+        {
+            if (ActivePetHost != null)
+            {
+                ActivePetHost.Content = null;
+            }
+            _activePetControl = null;
+            _materializedStyle = null;
         }
 
         /// <summary>Sapaan startup untuk gaya aktif; gaya tanpa animasi khusus memakai reaksi Happy.</summary>
         public void PlayWelcome(TimeSpan? duration = null)
         {
+            if (_pet.IsEnabled)
+            {
+                EnsureActivePetControl(_pet.Style);
+            }
             var d = duration ?? TimeSpan.FromSeconds(3.4);
             _pet.TriggerAlert(MascotState.Welcome, d);
         }
 
-        /// <summary>Hentikan sapaan startup pada instance overlay (dipakai saat greeting dibatalkan).</summary>
+        /// <summary>Hentikan sapaan startup dan bebaskan visual tree overlay sapaan.</summary>
         public void HideGreeting()
         {
             _pet.ClearAlert();
+            ClearActivePetControl();
         }
 
         private void Control_MouseEnter(object sender, MouseEventArgs e)

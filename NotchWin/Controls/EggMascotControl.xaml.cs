@@ -231,7 +231,7 @@ namespace NotchWin.Controls
 
             if (IsVisible)
             {
-                _pupilTimer.Interval = TimeSpan.FromMilliseconds(PetCompanionService.Instance.IsNotchExpanded ? 66 : 150);
+                _pupilTimer.Interval = TimeSpan.FromMilliseconds(PetCompanionService.Instance.IsNotchExpanded ? 66 : 220);
                 if (!_sleeping) _pupilTimer.Start();
                 if (!_sleeping) ScheduleBlink();
                 if (_active != null) Arm(_active.Duration);
@@ -263,7 +263,7 @@ namespace NotchWin.Controls
                     _sleeping = shouldSleep;
                 }
 
-                _pupilTimer.Interval = TimeSpan.FromMilliseconds(PetCompanionService.Instance.IsNotchExpanded ? 66 : 150);
+                _pupilTimer.Interval = TimeSpan.FromMilliseconds(PetCompanionService.Instance.IsNotchExpanded ? 66 : 220);
                 if (!_sleeping && !_pupilTimer.IsEnabled) _pupilTimer.Start();
                 if (!_sleeping) ScheduleBlink();
 
@@ -311,7 +311,7 @@ namespace NotchWin.Controls
                     ResetBody();
                     StopFx();
                 }
-                _pupilTimer.Interval = TimeSpan.FromMilliseconds(isExpanded ? 66 : 150);
+                _pupilTimer.Interval = TimeSpan.FromMilliseconds(isExpanded ? 66 : 220);
                 Refresh(force: true);
             });
         }
@@ -902,14 +902,17 @@ namespace NotchWin.Controls
                 var blink = _rng.NextDouble() < 0.2
                     ? Seq(false, 0, (0.07, 0.08), (0.15, 1), (0.22, 0.08), (0.3, 1))
                     : Seq(false, 0, (0.07, 0.08), (0.17, 1));
-                EyeBlink.BeginAnimation(SY, blink);
+                Run(EyeBlink, SY, blink);
             }
             ScheduleBlink();
         }
 
         // ───────────────────────── Helper animasi ─────────────────────────
-        private static void Run(IAnimatable target, DependencyProperty prop, AnimationTimeline? anim) =>
+        private static void Run(IAnimatable target, DependencyProperty prop, AnimationTimeline? anim)
+        {
+            if (anim != null) Timeline.SetDesiredFrameRate(anim, 24);
             target.BeginAnimation(prop, anim);
+        }
 
         private static void Reset(DependencyObject target, DependencyProperty prop, double value)
         {

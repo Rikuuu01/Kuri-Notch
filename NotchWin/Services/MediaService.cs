@@ -84,13 +84,44 @@ namespace NotchWin.Services
 
             try
             {
-                // Guard: If our current session is already actively playing, don't switch to another session from the same browser
+                var sessions = _sessionManager.GetSessions();
+
+                // Guard: Verify _currentSession is still alive in SMTC sessions; if closed/removed, clear it
                 lock (_lock)
                 {
                     if (_currentSession != null)
                     {
-                        var curInfo = _currentSession.GetPlaybackInfo();
-                        if (curInfo?.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing)
+                        bool stillExists = false;
+                        string? curAppId = null;
+                        try { curAppId = _currentSession.SourceAppUserModelId; } catch { }
+                        foreach (var s in sessions)
+                        {
+                            try
+                            {
+                                if (ReferenceEquals(s, _currentSession) ||
+                                    (!string.IsNullOrEmpty(curAppId) && string.Equals(s.SourceAppUserModelId, curAppId, StringComparison.OrdinalIgnoreCase)))
+                                {
+                                    stillExists = true;
+                                    break;
+                                }
+                            }
+                            catch { }
+                        }
+
+                        GlobalSystemMediaTransportControlsSessionPlaybackInfo? curInfo = null;
+                        if (stillExists)
+                        {
+                            try { curInfo = _currentSession.GetPlaybackInfo(); } catch { stillExists = false; }
+                        }
+
+                        if (!stillExists || curInfo == null ||
+                            curInfo.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Closed ||
+                            curInfo.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Stopped)
+                        {
+                            UnsubscribeFromSession(_currentSession);
+                            _currentSession = null;
+                        }
+                        else if (curInfo.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing)
                         {
                             var newCurrent = _sessionManager.GetCurrentSession();
                             if (newCurrent != null && newCurrent != _currentSession &&
@@ -104,19 +135,23 @@ namespace NotchWin.Services
                 }
 
                 candidate = _sessionManager.GetCurrentSession();
-                var info = candidate?.GetPlaybackInfo();
+                GlobalSystemMediaTransportControlsSessionPlaybackInfo? info = null;
+                try { info = candidate?.GetPlaybackInfo(); } catch { candidate = null; }
 
                 if (info == null ||
                     info.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Closed ||
                     info.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Stopped)
                 {
-                    var sessions = _sessionManager.GetSessions();
                     candidate = sessions.FirstOrDefault(s =>
                     {
-                        var pi = s.GetPlaybackInfo();
-                        return pi != null &&
-                               pi.PlaybackStatus != GlobalSystemMediaTransportControlsSessionPlaybackStatus.Closed &&
-                               pi.PlaybackStatus != GlobalSystemMediaTransportControlsSessionPlaybackStatus.Stopped;
+                        try
+                        {
+                            var pi = s.GetPlaybackInfo();
+                            return pi != null &&
+                                   pi.PlaybackStatus != GlobalSystemMediaTransportControlsSessionPlaybackStatus.Closed &&
+                                   pi.PlaybackStatus != GlobalSystemMediaTransportControlsSessionPlaybackStatus.Stopped;
+                        }
+                        catch { return false; }
                     });
                 }
             }
@@ -129,6 +164,11 @@ namespace NotchWin.Services
             {
                 if (_currentSession == candidate)
                 {
+                    if (_currentSession == null)
+                    {
+                        _lockedPlayingTrack = null;
+                        ApplyTrackInfo(MediaTrackInfo.Empty);
+                    }
                     return;
                 }
 
@@ -254,6 +294,14 @@ namespace NotchWin.Services
                         return;
                     }
 
+                    lock (_lock)
+                    {
+                        if (_currentSession == session)
+                        {
+                            UnsubscribeFromSession(session);
+                            _currentSession = null;
+                        }
+                    }
                     _lockedPlayingTrack = null;
                     ApplyTrackInfo(MediaTrackInfo.Empty);
                     return;
@@ -286,10 +334,14 @@ namespace NotchWin.Services
                         return;
                     }
 
+                    // Keep _currentSession subscribed when session is still open/playing/paused
+                    // so MediaPropertiesChanged fires once metadata arrives.
                     _lockedPlayingTrack = null;
                     ApplyTrackInfo(MediaTrackInfo.Empty);
                     return;
                 }
+
+                // Fallback: if Title is empty even though playbackInfo was valid, check fallback
 
                 GlobalSystemMediaTransportControlsSessionTimelineProperties? timeline = null;
                 try
@@ -451,11 +503,22 @@ namespace NotchWin.Services
             return false;
         }
 
+        private string _lastLoggedTrackKey = string.Empty;
+
         private void ApplyTrackInfo(MediaTrackInfo track)
         {
             CurrentTrack = track;
-            Log.Information("Media Track Applied: '{Title}' by '{Artist}' (IsPlaying={IsPlaying}, Position={Position}, Duration={Duration})",
-                track.Title, track.Artist, track.IsPlaying, track.Position, track.Duration);
+            string logKey = $"{track.Title}|{track.Artist}|{track.IsPlaying}|{(int)track.Duration.TotalSeconds}";
+            if (!string.Equals(logKey, _lastLoggedTrackKey, StringComparison.Ordinal))
+            {
+                _lastLoggedTrackKey = logKey;
+                Log.Information("Media Track Applied: '{Title}' by '{Artist}' (IsPlaying={IsPlaying}, Position={Position}, Duration={Duration})",
+                    track.Title, track.Artist, track.IsPlaying, track.Position, track.Duration);
+            }
+            else
+            {
+                Log.Debug("Media Track Updated: '{Title}' (Position={Position})", track.Title, track.Position);
+            }
 
             MediaTrackChanged?.Invoke(this, track);
             PlaybackStateChanged?.Invoke(this, track.IsPlaying);

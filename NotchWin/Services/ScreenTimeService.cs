@@ -25,6 +25,8 @@ namespace NotchWin.Services
         private volatile bool _isDisposed;
 
         private readonly ConcurrentDictionary<uint, (string ExeName, string FriendlyName, string ExePath, string Category)> _processCache = new();
+        private DateTime _cachedTodayDate = DateTime.MinValue;
+        private string _cachedTodayKey = string.Empty;
 
         public event EventHandler? DataUpdated;
 
@@ -161,6 +163,10 @@ namespace NotchWin.Services
                     procInfo = ResolveProcessInfo(hwnd, pid);
                     if (procInfo.ExeName.Length > 0)
                     {
+                        if (_processCache.Count >= 256)
+                        {
+                            _processCache.Clear();
+                        }
                         _processCache[pid] = procInfo;
                     }
                 }
@@ -184,8 +190,14 @@ namespace NotchWin.Services
                 return;
             }
 
-            string todayKey = DateTime.Now.ToString("yyyy-MM-dd");
-            int currentHour = DateTime.Now.Hour;
+            var now = DateTime.Now;
+            if (now.Date != _cachedTodayDate)
+            {
+                _cachedTodayDate = now.Date;
+                _cachedTodayKey = _cachedTodayDate.ToString("yyyy-MM-dd");
+            }
+            string todayKey = _cachedTodayKey;
+            int currentHour = now.Hour;
 
             bool isAppSwitch = false;
             if (_lastActiveExe != null && !string.Equals(_lastActiveExe, procInfo.ExeName, StringComparison.OrdinalIgnoreCase))
@@ -304,7 +316,7 @@ namespace NotchWin.Services
 
                 if (string.IsNullOrEmpty(exePath))
                 {
-                    var proc = Process.GetProcessById((int)pid);
+                    using var proc = Process.GetProcessById((int)pid);
                     exeName = proc.ProcessName.ToLowerInvariant();
                     if (!exeName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
                     {

@@ -487,7 +487,7 @@ public partial class NotchWindow
 		StopOutlineSmoothing();
 		if (_outlineAlertTimer == null)
 		{
-			_outlineAlertTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(40.0) };
+			_outlineAlertTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50.0) };
 			_outlineAlertTimer.Tick += (object? _, EventArgs _) => AdvanceAlertLoop();
 		}
 		_outlineAlertTimer.Start();

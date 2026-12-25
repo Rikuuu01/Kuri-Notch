@@ -211,27 +211,25 @@ namespace NotchWin.ViewModels
             bool isId = string.Equals(LocalizationService.Instance.CurrentLanguage, "id", StringComparison.OrdinalIgnoreCase);
             string hUnit = isId ? "j" : "h";
             string mUnit = "m";
-            string sUnit = isId ? "d" : "s";
 
+            if (seconds <= 0)
+            {
+                return $"0{mUnit}";
+            }
             if (seconds < 60)
             {
-                return $"{seconds}{sUnit}";
+                return $"<1{mUnit}";
             }
             long minutes = seconds / 60;
-            long remSeconds = seconds % 60;
             if (minutes < 60)
             {
-                return remSeconds > 0 ? $"{minutes}{mUnit} {remSeconds:D2}{sUnit}" : $"{minutes}{mUnit}";
+                return $"{minutes}{mUnit}";
             }
             long hours = minutes / 60;
             long remMinutes = minutes % 60;
-            if (remMinutes > 0)
-            {
-                return remSeconds > 0
-                    ? $"{hours}{hUnit} {remMinutes:D2}{mUnit} {remSeconds:D2}{sUnit}"
-                    : $"{hours}{hUnit} {remMinutes:D2}{mUnit}";
-            }
-            return remSeconds > 0 ? $"{hours}{hUnit} {remSeconds:D2}{sUnit}" : $"{hours}{hUnit}";
+            return remMinutes > 0
+                ? $"{hours}{hUnit} {remMinutes:D2}{mUnit}"
+                : $"{hours}{hUnit}";
         }
     }
 }

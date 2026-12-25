@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Rikuuu01/Kuri-Notch/releases/latest"><img src="https://img.shields.io/badge/Release-v1.3-38BDF8?style=for-the-badge&logo=windows&logoColor=white" alt="Release v1.3"></a>
+  <a href="https://github.com/Rikuuu01/Kuri-Notch/releases/latest"><img src="https://img.shields.io/badge/Release-v1.5-38BDF8?style=for-the-badge&logo=windows&logoColor=white" alt="Release v1.5"></a>
   <a href="https://dotnet.microsoft.com/download/dotnet/8.0"><img src="https://img.shields.io/badge/.NET-8.0%20WPF-818CF8?style=for-the-badge&logo=dotnet&logoColor=white" alt=".NET 8.0 WPF"></a>
   <a href="#"><img src="https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011-34D399?style=for-the-badge&logo=windows11&logoColor=white" alt="Windows 10/11"></a>
   <a href="#"><img src="https://img.shields.io/badge/Arch-x64%20%7C%20x86-F472B6?style=for-the-badge" alt="x64 / x86"></a>
@@ -35,10 +35,10 @@
 
 | Package Type | Architecture | Download Link | Description |
 | :--- | :---: | :--- | :--- |
-| **Setup Installer** *(Recommended)* | **x64 (64-bit)** | [⬇️ **Kuri-Setup-v1.3-x64.exe**](https://github.com/Rikuuu01/Kuri-Notch/releases/download/v1.3.0/Kuri-Setup-v1.3-x64.exe) | Full wizard installer with autostart and Start Menu shortcuts |
-| **Setup Installer** | **x86 (32-bit)** | [⬇️ **Kuri-Setup-v1.3-x86.exe**](https://github.com/Rikuuu01/Kuri-Notch/releases/download/v1.3.0/Kuri-Setup-v1.3-x86.exe) | For 32-bit Windows devices and lightweight tablets |
-| **Portable ZIP** | **x64 (64-bit)** | [⬇️ **Kuri-v1.3-win-x64.zip**](https://github.com/Rikuuu01/Kuri-Notch/releases/download/v1.3.0/Kuri-v1.3-win-x64.zip) | Standalone portable executable. Extract and run `NotchWin.exe` |
-| **Portable ZIP** | **x86 (32-bit)** | [⬇️ **Kuri-v1.3-win-x86.zip**](https://github.com/Rikuuu01/Kuri-Notch/releases/download/v1.3.0/Kuri-v1.3-win-x86.zip) | Standalone portable 32-bit executable |
+| **Setup Installer** *(Recommended)* | **x64 (64-bit)** | [⬇️ **Kuri-Setup-v1.5-x64.exe**](https://github.com/Rikuuu01/Kuri-Notch/releases/download/v1.5.0/Kuri-Setup-v1.5-x64.exe) | Full wizard installer with autostart and Start Menu shortcuts |
+| **Setup Installer** | **x86 (32-bit)** | [⬇️ **Kuri-Setup-v1.5-x86.exe**](https://github.com/Rikuuu01/Kuri-Notch/releases/download/v1.5.0/Kuri-Setup-v1.5-x86.exe) | For 32-bit Windows devices and lightweight tablets |
+| **Portable ZIP** | **x64 (64-bit)** | [⬇️ **Kuri-v1.5-win-x64.zip**](https://github.com/Rikuuu01/Kuri-Notch/releases/download/v1.5.0/Kuri-v1.5-win-x64.zip) | Standalone portable executable. Extract and run `NotchWin.exe` |
+| **Portable ZIP** | **x86 (32-bit)** | [⬇️ **Kuri-v1.5-win-x86.zip**](https://github.com/Rikuuu01/Kuri-Notch/releases/download/v1.5.0/Kuri-v1.5-win-x86.zip) | Standalone portable 32-bit executable |
 
 ---
 
@@ -89,7 +89,7 @@ Access your PC essentials directly inside the Notch without opening the Windows 
 
 ### 🎵 2. Dynamic Media Player & Syllable-Sync Lyrics
 - **Windows SMTC Sync**: Integrates automatically with Spotify, Apple Music, Tidal, YouTube Music, Chrome, and desktop players.
-- **Syllable-by-Syllable Karaoke**: Powered by the **SpicyLyrics API**, **TTML**, and **LRC-RED** engines. Watch lyrics light up word-by-word in real time.
+- **Syllable-by-Syllable Karaoke & Background Vocals**: Powered by **SpicyLyrics API**, **LyricsPlus (Apple Music)**, **TTML**, and **LRC-RED**. Supports word-by-word highlighting plus dimmer Apple-style background/echo vocal sub-lines across both Expanded and Collapsed modes.
 - **Collapsed Mini Karaoke**: Keep lyrics singing across your screen even when the notch is collapsed!
 - **Album Art Aura**: Dynamic background glow that adapts to the album art palette.
 - **Isolated Startup Greeting**: Welcome mode preserves clean idle dimensions and seamlessly transitions into full active lyrics after greeting completes.
@@ -110,13 +110,14 @@ Access your PC essentials directly inside the Notch without opening the Windows 
 - **Screen Time & App Tracker**: 24-hour histogram and top application usage tracking with live second-by-second updates.
 - **Timers & Stopwatch**: Quick Pomodoro presets, custom countdowns, and precision stopwatch with lap times.
 - **Quick Notes**: Lightweight markdown-friendly scratchpad with instant copy.
-- **Fullscreen Slim Bar**: Automatically morphs into an ultra-subtle, non-intrusive 6px slim bar when watching full-screen movies or playing games.
+- **AI Translate Tab**: Dedicated translation tab with automatic source language detection, tone selection (`Natural`, `Formal`, `Casual`), resilient multi-endpoint fallback, and optional Gemini/OpenAI API key support.
+- **Fullscreen Slim Bar**: Automatically morphs into an ultra-subtle, non-intrusive 6px slim bar when watching full-screen movies or playing games, with tight cursor hover bounds.
 
 ### 🔔 6. Two-Tiered Dropdown Island Notifications
 - **Zero-Interrupt Dual Deck**: Windows toast notifications (WhatsApp, Telegram, Discord, Browsers, etc.) drop down smoothly below the notch into a dedicated secondary tier (`Row 1`) without interrupting active music playback, album art, or scrolling lyrics in `Row 0`!
 - **Zero-UWP Native Hook**: Intercepts Windows native toast notifications using the built-in system SQLite database (`wpndatabase.db`) and `winsqlite3.dll` without requiring UWP/MSIX package registration.
 - **Brand Squircle & Timestamps**: Clean app brand icon, bold sender title, preview message, and relative timestamp badges.
-- **Privacy & Toggle**: Toggle On/Off anytime in Settings with customizable display durations.
+- **Stacked Banner Queue, DND & Privacy**: Clean animated notification stacking (up to 2 visible tiers + stack badge on 3+) with hover-to-open notch expansion, customizable display durations, and **Do Not Disturb** mode that still prioritizes Prayer, Timer, and Water alarms.
 
 ### 🎚️ 7. Real-Time HUD Indicators (Volume, Brightness, Caps & Num Lock)
 - **Unified Island HUD**: Instant visual feedback in the collapsed notch when adjusting hardware keys or settings:
@@ -130,13 +131,13 @@ Access your PC essentials directly inside the Notch without opening the Windows 
 ## 📦 Installation Guide
 
 ### Option A: Setup Installer (Recommended)
-1. Download **`Kuri-Setup-v1.3-x64.exe`** from [GitHub Releases](https://github.com/Rikuuu01/Kuri-Notch/releases/latest).
+1. Download **`Kuri-Setup-v1.5-x64.exe`** from [GitHub Releases](https://github.com/Rikuuu01/Kuri-Notch/releases/latest).
 2. Run the installer wizard.
 3. Choose whether to launch Kuri on Windows startup.
 4. Enjoy! Kuri will appear gracefully at the top of your primary display.
 
 ### Option B: Portable Mode
-1. Download **`Kuri-v1.3-win-x64.zip`** from [GitHub Releases](https://github.com/Rikuuu01/Kuri-Notch/releases/latest).
+1. Download **`Kuri-v1.5-win-x64.zip`** from [GitHub Releases](https://github.com/Rikuuu01/Kuri-Notch/releases/latest).
 2. Extract the archive into any preferred folder (e.g. `C:\Program Files\Kuri` or `D:\Tools\Kuri`).
 3. Double click **`NotchWin.exe`** to run.
 
@@ -192,6 +193,9 @@ DynamicNotchWindows/
 - [x] Screen Time (Waktu Layar) & real-time app activity tracker with idle exclusion
 - [x] Download Monitor with collapsed notch alternation, real Chromium target names, and animated arrow glyphs
 - [x] Over-The-Air (OTA) Auto-Updater via GitHub Releases
+- [x] AI Translate tab with auto language detection and multi-endpoint fallback
+- [x] Apple Music-style Background Vocals (`x-bg`, `isBackground`, parenthesized, and overlapping echo/ad-lib detection)
+- [x] Notification Stacking, Do Not Disturb (DND), and Major v1.5 Performance Optimization (Lazy UI, 24 FPS caps, pooled HTTP, cache pruning)
 - [ ] Multi-monitor independent notch placement
 - [ ] Custom community pet avatar importer (.SVG / .Lottie)
 - [ ] Spotify Canvas animated video background support

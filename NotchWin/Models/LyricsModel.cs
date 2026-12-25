@@ -29,8 +29,12 @@ namespace NotchWin.Models
         public TimeSpan Time { get; set; }
         public TimeSpan? EndTime { get; set; }
         public string Text { get; set; } = string.Empty;
+        public string BackgroundText { get; set; } = string.Empty;
         public List<SyllableItem> Syllables { get; set; } = new List<SyllableItem>();
+        public List<SyllableItem> BackgroundSyllables { get; set; } = new List<SyllableItem>();
         public bool HasSyllables => Syllables != null && Syllables.Count > 0;
+        public bool HasBackgroundText => !string.IsNullOrWhiteSpace(BackgroundText);
+        public bool HasBackgroundSyllables => BackgroundSyllables != null && BackgroundSyllables.Count > 0;
 
         public LyricsLine() { }
 

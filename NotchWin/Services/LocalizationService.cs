@@ -38,69 +38,74 @@ namespace NotchWin.Services
 
 
 
-        partial void OnCurrentLanguageChanged(string value)
+        private Dictionary<string, string>? _englishStrings;
+        private Dictionary<string, string>? _indonesianStrings;
+        private readonly object _dictLock = new();
 
+        partial void OnCurrentLanguageChanged(string value)
         {
+            lock (_dictLock)
+            {
+                if (string.Equals(value, LangId, StringComparison.OrdinalIgnoreCase))
+                {
+                    _indonesianStrings ??= CreateIndonesianStrings();
+                    _englishStrings = null;
+                }
+                else
+                {
+                    _englishStrings ??= CreateEnglishStrings();
+                    _indonesianStrings = null;
+                }
+            }
 
             OnPropertyChanged("Item");
-
             OnPropertyChanged("Item[]");
-
             LanguageChanged?.Invoke(this, value);
-
         }
-
-
 
         public string this[string key] => Get(key);
 
-
-
         public string Get(string key, params object[] args)
-
         {
-
             if (string.IsNullOrEmpty(key)) return string.Empty;
 
+            Dictionary<string, string> primary;
+            bool isId = string.Equals(CurrentLanguage, LangId, StringComparison.OrdinalIgnoreCase);
 
-
-            var dict = string.Equals(CurrentLanguage, LangId, StringComparison.OrdinalIgnoreCase)
-
-                ? IndonesianStrings
-
-                : EnglishStrings;
-
-
-
-            if (dict.TryGetValue(key, out var val))
-
+            lock (_dictLock)
             {
+                if (isId)
+                {
+                    primary = _indonesianStrings ??= CreateIndonesianStrings();
+                }
+                else
+                {
+                    primary = _englishStrings ??= CreateEnglishStrings();
+                }
+            }
 
+            if (primary.TryGetValue(key, out var val))
+            {
                 return (args != null && args.Length > 0) ? string.Format(CultureInfo.InvariantCulture, val, args) : val;
-
             }
 
-
-
-            // Fallback to English
-
-            if (EnglishStrings.TryGetValue(key, out var enVal))
-
+            if (isId)
             {
-
-                return (args != null && args.Length > 0) ? string.Format(CultureInfo.InvariantCulture, enVal, args) : enVal;
-
+                Dictionary<string, string> fallback;
+                lock (_dictLock)
+                {
+                    fallback = _englishStrings ??= CreateEnglishStrings();
+                }
+                if (fallback.TryGetValue(key, out var enVal))
+                {
+                    return (args != null && args.Length > 0) ? string.Format(CultureInfo.InvariantCulture, enVal, args) : enVal;
+                }
             }
-
-
 
             return key;
-
         }
 
-
-
-        private static readonly Dictionary<string, string> EnglishStrings = new(StringComparer.OrdinalIgnoreCase)
+        private static Dictionary<string, string> CreateEnglishStrings() => new(StringComparer.OrdinalIgnoreCase)
 
         {
 
@@ -632,6 +637,23 @@ namespace NotchWin.Services
             ["Settings.ModuleShelfDesc"] = "File drop shelf, temporary storage, and QR phone sharing",
             ["Settings.ModuleScreenTime"] = "Screen Time",
             ["Settings.ModuleScreenTimeDesc"] = "App usage duration, foreground activity, and top apps",
+            ["Settings.ModuleTranslate"] = "AI Translate",
+            ["Settings.ModuleTranslateDesc"] = "Instant auto-detect translation with optional AI tone refinement",
+            ["Header.Translate"] = "AI TRANSLATE",
+            ["Tab.Translate"] = "Translate",
+            ["Translate.SourcePlaceholder"] = "Type or paste text to translate...",
+            ["Translate.ResultPlaceholder"] = "Translation will appear here.",
+            ["Translate.SwapTooltip"] = "Swap languages",
+            ["Translate.Paste"] = "Paste",
+            ["Translate.Copy"] = "Copy",
+            ["Translate.Clear"] = "Clear",
+            ["Translate.Translating"] = "Translating...",
+            ["Translate.DetectedPrefix"] = "Detected: {0}",
+            ["Translate.AiTitle"] = "AI TRANSLATE SETTINGS",
+            ["Translate.AiDesc"] = "Works instantly without an API key. Optionally add a Gemini or OpenAI key for AI tone-aware translation.",
+            ["Translate.AiProvider"] = "AI Provider (Optional)",
+            ["Translate.AiApiKey"] = "API Key (Optional)",
+            ["Translate.AiModel"] = "Model Name",
             ["Settings.CategoryScreenTime"] = "Screen Time",
             ["Settings.ScreenTimeTitle"] = "SCREEN TIME SETTINGS",
             ["Settings.ScreenTimeDesc"] = "Counts time in the foreground app (idle time excluded) and app switches. Stored locally in screentime.json (35 days).",
@@ -902,6 +924,11 @@ namespace NotchWin.Services
 
             ["Settings.WindowsNotifSyncTitle"] = "Windows Notifications",
             ["Settings.WindowsNotifSyncDesc"] = "Show Windows toast notifications (WhatsApp, Discord, Telegram, etc.) in the notch",
+            ["Settings.DndTitle"] = "Do Not Disturb (DND)",
+            ["Settings.DndDesc"] = "Mute incoming notifications while still allowing alarms, timers, and prayer reminders",
+            ["Header.DndTooltip"] = "Toggle Do Not Disturb (Alarms, Timers & Prayer stay active)",
+            ["Notification.DndOn"] = "DND active — Alarms, Timers & Prayer stay on",
+            ["Notification.DndOff"] = "Do Not Disturb turned off",
 
             ["Settings.NotificationDurationTitle"] = "Notification Duration",
             ["Settings.NotificationDurationDesc"] = "How long floating notifications (USB, Bluetooth, Water, etc.) remain visible (Adzan excluded)",
@@ -1015,7 +1042,7 @@ namespace NotchWin.Services
 
 
 
-        private static readonly Dictionary<string, string> IndonesianStrings = new(StringComparer.OrdinalIgnoreCase)
+        private static Dictionary<string, string> CreateIndonesianStrings() => new(StringComparer.OrdinalIgnoreCase)
 
         {
 
@@ -1522,6 +1549,23 @@ namespace NotchWin.Services
             ["Settings.ModuleShelfDesc"] = "Penampung berkas sementara dan berbagi nirkabel via QR HP",
             ["Settings.ModuleScreenTime"] = "Waktu Layar",
             ["Settings.ModuleScreenTimeDesc"] = "Pantau durasi aplikasi, aktivitas foreground, dan aplikasi teratas",
+            ["Settings.ModuleTranslate"] = "AI Translate",
+            ["Settings.ModuleTranslateDesc"] = "Terjemahan instan deteksi bahasa otomatis dengan opsi nada AI",
+            ["Header.Translate"] = "AI TRANSLATE",
+            ["Tab.Translate"] = "Terjemah",
+            ["Translate.SourcePlaceholder"] = "Ketik atau tempel teks untuk diterjemahkan...",
+            ["Translate.ResultPlaceholder"] = "Hasil terjemahan akan muncul di sini.",
+            ["Translate.SwapTooltip"] = "Tukar bahasa",
+            ["Translate.Paste"] = "Tempel",
+            ["Translate.Copy"] = "Salin",
+            ["Translate.Clear"] = "Hapus",
+            ["Translate.Translating"] = "Menerjemahkan...",
+            ["Translate.DetectedPrefix"] = "Terdeteksi: {0}",
+            ["Translate.AiTitle"] = "PENGATURAN AI TRANSLATE",
+            ["Translate.AiDesc"] = "Langsung berjalan tanpa API key. Opsional isi API key Gemini atau OpenAI untuk terjemahan AI sesuai nada bahasa.",
+            ["Translate.AiProvider"] = "Penyedia AI (Opsional)",
+            ["Translate.AiApiKey"] = "API Key (Opsional)",
+            ["Translate.AiModel"] = "Nama Model",
             ["Settings.CategoryScreenTime"] = "Waktu Layar",
             ["Settings.ScreenTimeTitle"] = "PENGATURAN WAKTU LAYAR",
             ["Settings.ScreenTimeDesc"] = "Menghitung waktu di aplikasi yang sedang di depan (tanpa waktu diam) dan jumlah perpindahan aplikasi. Data tersimpan di screentime.json (35 hari).",
@@ -1789,6 +1833,11 @@ namespace NotchWin.Services
 
             ["Settings.WindowsNotifSyncTitle"] = "Notifikasi Windows",
             ["Settings.WindowsNotifSyncDesc"] = "Tampilkan notifikasi toast bawaan Windows (WhatsApp, Discord, Telegram, dll.) di notch",
+            ["Settings.DndTitle"] = "Jangan Ganggu (DND)",
+            ["Settings.DndDesc"] = "Bisukan notifikasi masuk, kecuali alarm, timer, dan pengingat sholat tetap muncul",
+            ["Header.DndTooltip"] = "Mode Jangan Ganggu (Alarm, Timer & Sholat tetap aktif)",
+            ["Notification.DndOn"] = "DND aktif — Alarm, Timer & Sholat tetap masuk",
+            ["Notification.DndOff"] = "Mode Jangan Ganggu dimatikan",
 
             ["Settings.NotificationDurationTitle"] = "Durasi Notifikasi Notch",
             ["Settings.NotificationDurationDesc"] = "Lama notifikasi mengambang (USB, Bluetooth, Air Minum, dll.) tampil di notch (Adzan dikecualikan)",

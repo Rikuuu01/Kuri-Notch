@@ -121,10 +121,7 @@ namespace NotchWin.Services
             };
             _timer.Tick += (s, e) => UpdateMetrics();
 
-            InitializeGpuCounter();
-
-            // Run initial sample
-            UpdateMetrics();
+            // Defer PDH GPU counter initialization until Start() so startup stays lightweight
         }
 
         private void InitializeGpuCounter()
@@ -174,6 +171,10 @@ namespace NotchWin.Services
 
         public void Start()
         {
+            if (!_isPdhGpuInitialized)
+            {
+                InitializeGpuCounter();
+            }
             if (!_timer.IsEnabled)
             {
                 _timer.Start();

@@ -15,6 +15,7 @@ namespace NotchWin.Models
         public bool IsMediaWidgetEnabled { get; set; } = false;
         public bool IsPrivacyIndicatorEnabled { get; set; } = true;
         public bool IsWindowsNotificationSyncEnabled { get; set; } = true;
+        public bool IsDoNotDisturbEnabled { get; set; } = false;
         public int NotificationDurationSeconds { get; set; } = 3;
         public bool IsAccentColorEnabled { get; set; } = true;
         public bool ShowWeatherInCollapsedNotch { get; set; } = false;
@@ -82,6 +83,14 @@ namespace NotchWin.Models
         public bool IsScreenTimeEnabled { get; set; } = true;
         public int ScreenTimeIdleSeconds { get; set; } = 120;
 
+        // AI Translate
+        public string TranslateSourceLang { get; set; } = "auto";
+        public string TranslateTargetLang { get; set; } = "id";
+        public string TranslateTone { get; set; } = "Natural";
+        public string TranslateAiProvider { get; set; } = "Gemini";
+        public string TranslateAiApiKey { get; set; } = string.Empty;
+        public string TranslateAiModel { get; set; } = "gemini-2.5-flash";
+
         // Modul Navbar (Urutan & Enable/Disable Menu Notch)
         public System.Collections.Generic.List<NavbarModuleConfig> NavbarModules { get; set; } = GetDefaultNavbarModules();
 
@@ -98,6 +107,7 @@ namespace NotchWin.Models
             new NavbarModuleConfig("timer", true),
             new NavbarModuleConfig("shelf", true),
             new NavbarModuleConfig("screentime", true),
+            new NavbarModuleConfig("translate", true),
         };
     }
 }

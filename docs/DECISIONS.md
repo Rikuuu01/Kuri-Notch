@@ -1439,3 +1439,265 @@ Dokumen ini mencatat keputusan teknis, arsitektur, dan desain yang diambil selam
      - Mengganti label opsi menjadi `"Liquid Glass (Acrylic)"` dengan kompatibilitas penuh terhadap nilai `"Acrylic"` / `"Fluent Mica / Acrylic"` yang tersimpan.
 - **Hasil**:
   Seluruh material (`True OLED Black`, `Tinted Glass`, `Liquid Glass (Acrylic)`) dan warna aksen kini langsung terlihat nyata baik saat aksen aktif maupun nonaktif, dan mode `Acrylic` menampilkan estetika Liquid Glass dengan transparansi kristal, pantulan kilau diagonal, serta bingkai kaca spekular yang tajam.
+
+---
+
+### Keputusan 110: Transisi Bertahap (Slim Bar $\to$ Notch Kecil $\to$ Panel Penuh) Saat Hover pada Mode Hide Manual
+
+- **Tanggal**: 2026-11-26
+- **Konteks**:
+  Pengguna meminta agar ketika toggle **Hide / Visible** (`IsManualSlimHidden`) dinyalakan di desktop, mengarahkan kursor ke Slim Bar menampilkan **notch kecil (`Collapsed`) terlebih dahulu**, lalu otomatis membuka **panel notch penuh (`Expanded`)** tanpa perlu klik. Sementara itu, saat **Fullscreen** aktif (`IsFullscreenActive == true`), perilaku tetap seperti semula (tunggu 3 detik dan hanya peek ke pill `Collapsed` sampai diklik).
+- **Implementasi (`NotchViewModel.cs`)**:
+  1. `OpenSlimBarPeek()` selalu melakukan morph dari Slim Bar ke state `Collapsed` lebih dulu via `AnimateSlimBarMorphToNotch()`.
+  2. Setelah animasi morph selesai (`SchedulePostMorphHoverCheck()`), jika kursor masih di atas notch, `OnMouseEnter()` dipanggil; karena pada mode Hide manual non-fullscreen pengecualian `if (IsSlimBarPeekActive)` dilewati, `ScheduleDelayedExpand()` otomatis berjalan untuk membuka panel penuh dari notch kecil tersebut.
+- **Hasil**:
+  Saat mode Hide manual aktif di desktop, hover ke Slim Bar memunculkan notch kecil terlebih dahulu lalu mengembang mulus menjadi panel penuh, dan kembali ke Slim Bar saat kursor keluar; sedangkan di mode fullscreen tetap menunggu 3 detik dan berhenti di pill kecil.
+
+---
+
+### Keputusan 111: Penambahan Modul AI Translate (Tab Navbar Baru + Deteksi Bahasa Otomatis)
+
+- **Tanggal**: 2026-11-26
+- **Konteks**:
+  Pengguna meminta fitur **AI Translate** sebagai tab modul baru di Navbar notch dengan deteksi bahasa sumber otomatis (`Auto Detect`).
+- **Implementasi**:
+  1. **Model & Layanan Terjemahan (`TranslationModels.cs`, `ITranslationService.cs`, `TranslationService.cs`)**:
+     - Mesin utama tanpa API key menggunakan endpoint Google GTX (`client=gtx`) yang mendukung deteksi bahasa otomatis, multi-kalimat, serta transliterasi/pronunciation.
+     - Dukungan opsional mesin AI LLM (**Gemini** / **OpenAI**) apabila pengguna mengisi API key di Pengaturan, lengkap dengan pengaturan nada bahasa (`Natural`, `Formal`, `Casual`), cache memori singkat, dan fallback otomatis ke GTX.
+  2. **ViewModel & Integrasi Modul (`TranslateViewModel.cs`, `NotchViewModel.cs`, `AppSettings.cs`, `SettingsViewModel.cs`)**:
+     - Menambahkan tab modul `"translate"` ke `GetDefaultNavbarModules()`, `ExpandedTranslateHeight = 294.0`, serta auto-append modul default baru di `NotchViewModel.ApplySettings` agar pengguna lama langsung melihat tab baru tanpa reset konfigurasi.
+     - Mendukung auto-translate debounced (450ms), `Ctrl+Enter`, **Swap Languages** (`⇄`), **Paste**, **Copy**, dan **Clear**.
+  3. **Antarmuka UI & Lokalisasi (`NotchWindow.xaml`, `NotchWindow.xaml.cs`, `SettingsWindow.xaml`, `LocalizationService.cs`)**:
+     - Menambahkan `SlideTranslateCard` dual-pane Bento (selaras `NotchCardBackgroundBrush` / `NotchCardBorderBrush` & `ClearTypeHint="Enabled"`), `TranslateComboBoxStyle` gelap kustom, serta `NavTab11` di bilah navigasi.
+- **Hasil**:
+  Tab **Translate** hadir di navbar notch, langsung dapat menerjemahkan otomatis tanpa API key, dan siap ditingkatkan ke terjemahan AI kontekstual lewat Pengaturan.
+
+---
+
+### Keputusan 112: Perbaikan Notification Overload (Anti-Spam, Antrean Terbatas & Elipsis Teks)
+
+- **Tanggal**: 2026-11-26
+- **Konteks**:
+  Pengguna melaporkan adanya notifikasi yang *overload* — baik dari sisi antrean/banjir notifikasi berulang maupun teks notifikasi panjang/multi-baris yang meluber keluar dari banner/pill.
+- **Implementasi**:
+  1. **Perlindungan Replay & Burst di `WindowsNotificationService.cs`**:
+     - Menambahkan flag `_baselineLoaded` agar apabila pembacaan awal `wpndatabase.db` saat startup gagal karena lock sementara, pemindaian pertama yang berhasil dijadikan baseline (tidak memutar ulang seluruh riwayat notifikasi lama sekaligus).
+     - Membatasi maksimal `5` toast terbaru per siklus polling (`MaxToastsPerPoll = 5`) sehingga lonjakan notifikasi pasca-sleep/reconnect langsung ter-coalesce.
+  2. **Deduplikasi, Coalescing & Kapasitas Antrean di `NotchViewModel.cs`**:
+     - Menambahkan jendela deduplikasi 4 detik (`NotificationDedupeWindow`) untuk pasangan `AppName + Title + Message` yang identik (kecuali alarm air & update penting).
+     - Membatasi antrean maksimum `MaxNotificationQueueSize = 5` dan menggabungkan notifikasi pending dari `AppName + Title` yang sama dengan pesan terbaru agar antrean tidak menumpuk panjang.
+     - Menormalisasi newline (`\r\n`, `\n`, `\r`, `\t`) ke spasi tunggal via `NormalizeSingleLineText()` sebelum ditampilkan, serta memakai ulang satu `_queueAdvanceTimer` agar transisi dismiss/advance tidak saling bertumpuk.
+  3. **Elipsis & Pembatasan Lebar Teks di `NotchWindow.xaml`**:
+     - Mengganti `StackPanel` nama aplikasi pada `CollapsedNotificationDropdownHost` menjadi `Grid` (`Auto` + `*`) dengan `TextTrimming="CharacterEllipsis"` agar nama aplikasi panjang tidak mendorong timestamp keluar.
+     - Menambahkan `TextTrimming="CharacterEllipsis"` dan `MaxWidth="160"` pada judul di `NotificationSubNotchPill` (serta `MaxWidth="260"` pada pesan) agar teks pill selalu rapi.
+- **Hasil**:
+  Notifikasi tidak lagi membanjiri antrean atau memutar ulang riwayat lama, dan teks panjang maupun multi-baris terpotong rapi dengan elipsis di dalam banner maupun pill.
+
+---
+
+### Keputusan 113: Animasi Tumpukan & Pulse Notifikasi Saat Spam/Antrean (`Stacked Notification Deck`)
+
+- **Tanggal**: 2026-11-27
+- **Konteks**:
+  Pengguna meminta animasi visual yang jelas ketika beberapa notifikasi masuk berturut-turut atau menumpuk di antrean (*spam* notifikasi).
+- **Implementasi**:
+  1. **State & Event Antrean di `NotchViewModel.cs`**:
+     - Menambahkan `NotificationQueueCount`, `HasStackedNotifications`, `HasMultiStackedNotifications`, `NotificationQueueBadgeText` (`+N`), serta event `NotificationStackedPulseRequested` yang dipicu setiap kali notifikasi baru masuk ke antrean saat banner sedang aktif.
+  2. **Tumpukan Kartu & Badge `+N` di `NotchWindow.xaml`**:
+     - Menambahkan dua lapisan kartu bertumpuk (`NotificationStackBackLayer1` dan `NotificationStackBackLayer2`) di belakang kartu utama `CollapsedNotificationDropdownHost` yang muncul bertahap sesuai jumlah antrean (`+1`, `+2`, dst.).
+     - Menambahkan lencana pill `+N` (`NotificationStackBadge`) di sebelah timestamp pada dropdown collapsed serta pada `NotificationSubNotchPill` saat notch dalam keadaan terbuka.
+  3. **Animasi Pulse Halus di `NotchWindow.xaml.cs`**:
+     - `AnimateNotificationStackPulse()` menjalankan animasi micro-pulse halus (`QuadraticEase`, tanpa bounce) pada skala & posisi kartu utama, menggeser lapisan deck belakang agar menyembul lembut, mempop lencana `+N`, dan memicu `StartOutlineAlertGlow()`.
+- **Hasil**:
+  Ketika notifikasi masuk bertubi-tubi, pengguna langsung melihat efek tumpukan kartu di belakang banner, angka `+N`, serta denyut animasi halus pada notch dan kartu notifikasi.
+
+---
+
+### Keputusan 114: Ekspansi 2 Notifikasi & Tumpukan Kartu Bawah Saat 3+ Notifikasi
+
+- **Tanggal**: 2026-11-27
+- **Konteks**:
+  Pengguna meminta agar ketika ada 2 notifikasi yang masuk bersamaan, notch memanjang vertikal untuk menampilkan **2 kartu notifikasi** secara utuh, dan ketika **3 atau lebih** notifikasi menumpuk, bagian terbawah (kartu kedua) diberi efek tumpukan kartu beserta indikator jumlah sisa antrean.
+- **Implementasi**:
+  1. **Preview Notifikasi Kedua & Geometri Dinamis (`NotchViewModel.cs`)**:
+     - Menambahkan `SecondNotification` (`NotificationViewModel`) yang disinkronkan dari item teratas `_notificationQueue` (`Peek()`) melalui `SyncSecondNotificationPreview()`.
+     - Menambahkan properti `HasSecondNotification` (`NotificationQueueCount >= 1`), `HasBottomStack` (`NotificationQueueCount >= 2`), `HasBottomMultiStack` (`NotificationQueueCount >= 3`), dan `BottomStackBadgeText` (`+1`, `+2`, dst.).
+     - Mengatur `TargetHeight` di `UpdateGeometryForState`: `100.0` untuk 1 notifikasi, `164.0` untuk 2 notifikasi, dan `172.0` untuk 3+ notifikasi agar tumpukan kartu bawah muat sempurna.
+  2. **Kartu Kedua & Tumpukan Bawah (`NotchWindow.xaml`)**:
+     - Menyusun `CollapsedNotificationDropdownHost` menjadi `StackPanel` vertikal berisi kartu utama + `SecondNotificationCard` (`Height="58"`), dengan `NotificationStackBackLayer1`, `NotificationStackBackLayer2`, dan badge `+N` menempel pada kartu kedua saat total notifikasi $\ge 3$.
+  3. **Animasi Transisi (`NotchWindow.xaml.cs`)**:
+     - `AnimateNotificationStackPulse()` menganimasikan slide-in `SecondNotificationCard` saat notifikasi ke-2 masuk, dan animasi deck + badge pop pada kartu terbawah saat notifikasi ke-3+ masuk.
+- **Hasil**:
+  1 notifikasi tampil 1 kartu; 2 notifikasi memanjangkan notch menjadi 2 kartu penuh; 3+ notifikasi menumpuk lapisan kartu di bagian terbawah dengan badge `+N`.
+
+---
+
+### Keputusan 115: Optimasi Performa CPU, Memori, SQLite Polling & Software Rasterization
+
+- **Tanggal**: 2026-11-29
+- **Konteks**:
+  Pengguna meminta optimasi menyeluruh pada aplikasi agar penggunaan CPU idle, alokasi memori, operasi disk, dan beban rendering jendela transparan WPF lebih ringan.
+- **Implementasi**:
+  1. **Pengurangan Polling SQLite (`WindowsNotificationService.cs`)**:
+     - Memperlambat fallback `_pollTimer` dari `400 ms` menjadi `4000 ms` (4 detik) dan melewati tick polling jika `FileSystemWatcher` baru memicu `QueryNewNotifications()` dalam 3 detik terakhir.
+  2. **Eliminasi `DropShadowEffect` Software Rasterization (`NotchWindow.xaml`)**:
+     - Menghapus `DropShadowEffect` pada elemen berfrekuensi tinggi/statis di layered window (`AllowsTransparency="True"`), meliputi thumb slider (`Volume`, `Brightness`, `Media`), titik indikator privasi (collapsed & expanded), `NavActivePill`, dan `FullscreenSlimBar`.
+  3. **Lazy Init Counter GPU (`SystemMonitorService.cs`)**:
+     - Menunda inisialisasi query PDH GPU & pengambilan sampel awal hingga `Start()` dipanggil saat tab System Monitor dibuka.
+  4. **Efisiensi Alokasi & Build .NET 8 (`ScreenTimeService.cs`, `PhoneShareService.cs`, `NotchWin.csproj`)**:
+     - Cache string `todayKey` per tanggal di `ScreenTimeService` (menghilangkan ~86.400 alokasi string/hari) dan membatasi `_processCache` maksimal 256 entri.
+     - Menambahkan `DecodePixelWidth = 240` pada `BitmapImage` QR code di `PhoneShareService`.
+     - Mengaktifkan `<TieredPGO>true</TieredPGO>` di `NotchWin.csproj`.
+- **Hasil**:
+  Beban CPU idle, disk I/O notifikasi, alokasi GC, dan software blur pass berkurang signifikan tanpa mengubah tampilan maupun fitur.
+
+---
+
+### Keputusan 116: Fitur Mode Jangan Ganggu (Do Not Disturb / DND) dengan Pengecualian Alarm, Timer & Sholat
+
+- **Tanggal**: 2026-11-29
+- **Konteks**:
+  Pengguna meminta fitur **DND (Do Not Disturb)** agar notifikasi masuk dibisukan, namun **alarm, timer, dan alarm sholat** tetap ditampilkan.
+- **Implementasi**:
+  1. **Pengaturan & Model (`AppSettings.cs`, `NotificationBannerItem.cs`, `SettingsViewModel.cs`, `SettingsWindow.xaml`, `LocalizationService.cs`)**:
+     - Menambahkan `IsDoNotDisturbEnabled` di `AppSettings` dan switch **Jangan Ganggu (DND)** di jendela Pengaturan (mendukung bahasa EN & ID).
+     - Menambahkan flag `BypassDnd` pada `NotificationBannerItem`.
+  2. **Logika Penyaringan & Pengecualian (`NotchViewModel.cs`)**:
+     - `TriggerNotificationBanner()` dan `OnWindowsNotificationReceived()` menyaring notifikasi saat `IsDoNotDisturbEnabled == true`, kecuali item yang memiliki `IsPrayer`, `IsWaterAlarm`, `IsUpdateNotice`, `BypassDnd == true`, atau toast aplikasi `WindowsAlarms`.
+     - Menandai notifikasi **Timer Selesai**, **Alarm Pengingat**, dan **Pengingat Sholat** dengan `bypassDnd: true` / `isPrayer: true` agar tetap masuk saat DND aktif.
+     - Menambahkan command `ToggleDoNotDisturbCommand` untuk mengubah status DND secara instan dan menyimpannya ke pengaturan.
+  3. **Tombol Cepat di Header Notch (`NotchWindow.xaml`)**:
+     - Menambahkan ikon bulan sabit DND di header notch *Expanded* (di samping Pengaturan/Pin/Hide) yang menyala ungu (`#C084FC`) ketika mode DND aktif.
+- **Hasil**:
+  Pengguna dapat mengaktifkan DND lewat header notch maupun Pengaturan; notifikasi reguler dibisukan sementara alarm, timer, dan pengingat sholat tetap masuk normal.
+
+---
+
+### Keputusan 117: Dukungan Background Vocals pada Lirik Lagu (TTML `x-bg` & LRC)
+
+- **Tanggal**: 2026-12-09
+- **Konteks**:
+  Pengguna meminta agar lirik yang memiliki *background vocals* ditampilkan di bawah baris lirik utama dengan ukuran lebih kecil dan redup (seperti gaya Apple Music).
+- **Implementasi**:
+  1. **Model & Parser (`LyricsModel.cs`, `TtmlLyricsService.cs`)**:
+     - Menambahkan `BackgroundText` dan `BackgroundSyllables` pada `LyricsLine`.
+     - Memperbarui `TtmlLyricsService.ParseTtmlToCandidate` untuk mendeteksi `<span ttm:role="x-bg">`, memisahkan teks & suku kata *background* dari vokal utama, serta merapikan tanda kurung luar `(...)` dengan penyesuaian offset `CharStartIndex`.
+  2. **ViewModel & Fallback LRC (`LyricsLineViewModel.cs`, `MediaViewModel.cs`)**:
+     - Menambahkan `BackgroundFontSize`, `BackgroundOpacity`, serta `ActiveBackgroundLyricProgress` di `MediaViewModel` (menggunakan timing suku kata asli jika ada, atau timing alami mengikuti baris utama).
+     - Menambahkan fallback otomatis untuk lirik LRC standar yang berakhiran tanda kurung `(background vocal)` di akhir baris.
+  3. **Tampilan UI (`NotchWindow.xaml`)**:
+     - Menambahkan sub-baris *background vocals* di bawah `LyricText` dalam `LyricsItemsControl` lengkap dengan `KaraokeClipConverter` agar sapuan warna karaoke berjalan independen pada vokal latar.
+- **Hasil**:
+  Lirik dengan vokal latar tampil dua tingkat (*lead* di atas, *background* lebih kecil & redup di bawah) lengkap dengan efek sapuan karaoke.
+
+---
+
+### Keputusan 118: Tampilan Background Vocals pada Lirik Notch Collapsed
+
+- **Tanggal**: 2026-12-09
+- **Konteks**:
+  Pengguna meminta agar *background vocals* juga ikut tampil di tampilan notch tertutup (*Collapsed*), lengkap dengan efek karaoke seperti di panel *Expanded*.
+- **Implementasi**:
+  1. **State Lirik Latar Collapsed (`MediaViewModel.cs`)**:
+     - Menambahkan `ActiveBackgroundLyricText` yang disinkronkan bersamaan dengan `ActiveLyricText` (serta di-reset bersih saat lagu berganti atau lirik dikosongkan).
+  2. **Dua Tingkat Baris di Slot A/B (`NotchWindow.xaml`, `NotchWindow.xaml.cs`)**:
+     - Memperbarui `CollapsedLyricsContainer` (`Height="26"`) dengan sub-grid `CollapsedBgHostA` & `CollapsedBgHostB` (`FontSize="9"`, redup `#7A7A86` dengan overlay karaoke `#E4E4E7` terikat `ActiveBackgroundLyricProgress`).
+     - Saat *background vocals* hadir, `ApplyCollapsedSlotContent` menurunkan ukuran huruf baris utama (`12` → `11`) agar kedua baris tampil seimbang di dalam pill tinggi `32px`, dan `UpdateCollapsedLyricsWidth` mengukur lebar maksimum dari kedua baris agar teks tidak terpotong.
+- **Hasil**:
+  Lirik utama dan *background vocals* tampil bersamaan di notch *Collapsed* maupun *Expanded* dengan transisi crossfade Slot A/B dan sapuan karaoke independen.
+
+---
+
+### Keputusan 119: Perbaikan Teks Lirik Collapsed Panjang Agar Tidak Terpotong Kiri-Kanan
+
+- **Tanggal**: 2026-12-09
+- **Konteks**:
+  Pada lirik *Collapsed* yang panjang, teks mengalami pemotongan di sisi kiri (menempel album art) dan kanan (dekat pemisah/jam) karena alignment `Center` pada elemen tanpa batas lebar meluber keluar `ClipToBounds`, estimasi lebar chrome terlalu kecil (`92px`), dan batas `MaxCollapsedLyricsWidth = 420px`.
+- **Implementasi**:
+  1. **Alignment & Ellipsis (`NotchWindow.xaml`)**:
+     - Mengubah `CollapsedLyricSlotA`/`B`, container dalamnya, serta `TextBlock` lirik menjadi `HorizontalAlignment="Stretch"`, `TextAlignment="Center"`, dan `TextTrimming="CharacterEllipsis"` sehingga teks pendek tetap rata tengah sementara teks sangat panjang tidak pernah terpotong di tepi kiri.
+  2. **Lebar Chrome, Batas Maksimum & Auto-Fit Font (`NotchViewModel.cs`, `NotchWindow.xaml.cs`)**:
+     - Menaikkan `MaxCollapsedLyricsWidth` dari `420.0` menjadi `480.0` dan memperbarui estimasi chrome dasar di `GetCollapsedLyricsChromeWidth()` dari `92.0` ke `126.0` agar sesuai margin kiri/kanan aktual.
+     - Menambahkan auto-fit `FontSize` (`12.0`/`11.0` turun bertahap hingga minimal `9.5`) di `ApplyCollapsedSlotContent` & `UpdateCollapsedLyricsWidth` agar kalimat lirik panjang muat utuh.
+- **Hasil**:
+  Lirik panjang di notch *Collapsed* tampil utuh dan seimbang tanpa menabrak sampul album maupun jam di tepi kanan.
+
+---
+
+### Keputusan 120: Integrasi LyricsPlus (Apple Music `isBackground`), Skor Prioritas Bg Vocals & Pemisahan Lirik Berkuruung
+
+- **Tanggal**: 2026-12-21
+- **Konteks**:
+  Pengguna melaporkan belum semua lagu dengan *background vocals* memunculkannya, karena (1) sebagian lagu di *SpicyLyrics* / *BetterLyrics* menaruh vokal latar di dalam tanda kurung `(...)` meski sudah bersuku kata (`HasSyllables == true`), (2) beberapa lagu baru memiliki tag `isBackground` eksplisit di penyedia Apple Music / LyricsPlus, dan (3) versi cache lama belum memuat penyedia tersebut.
+- **Implementasi**:
+  1. **Penyedia Apple Music / LyricsPlus (`TtmlLyricsService.cs`, `ITtmlLyricsService.cs`)**:
+     - Menambahkan `GetSyllableCandidatesAsync()` dan `QueryLyricsPlusAsync()` (`lyricsplus.binimum.org` & `lyricsplus.prjktla.workers.dev`) dengan parameter `source=apple,lyricsplus,musixmatch` serta parser penuh untuk flag `isBackground` per suku kata dan `<p ttm:role="x-bg">` lintas paragraf di TTML.
+     - Menormalisasi offset `CharStartIndex` secara akurat setelah pemangkasan spasi/tanda kurung.
+  2. **Skor Prioritas & Cache `v9` (`LyricsService.cs`)**:
+     - Mengambil semua kandidat dari `GetSyllableCandidatesAsync()`, menaikkan skor (`+220.0`) kandidat yang memiliki *background vocals* (`HasBackgroundText`), dan memperbarui cache ke `v9-{hash}.json`.
+  3. **Pemisahan `(...)` untuk Semua Format Lirik (`MediaViewModel.cs`, `LyricsLineViewModel.cs`)**:
+     - Menghapus syarat `!current.HasSyllables` pada fallback pemisahan baris berkurung `Lead (bg)` dan baris mandiri `(bg)` (durasi $\le 4,5$ detik setelah baris utama), serta ikut membagi `Syllables` menjadi `mainSyl` + `bgSyl` agar efek sapuan karaoke tetap presisi di kedua baris.
+     - Mengubah `BackgroundText` di `LyricsLineViewModel` menjadi `[ObservableProperty]` yang memicu `HasBackgroundText`.
+- **Hasil**:
+  Lagu dengan tag `isBackground` / `x-bg` dari Apple Music / LyricsPlus / lrc.red maupun lagu dengan vokal latar dalam tanda kurung (seperti *bye*, *Freaky Friday*, *Body Pata Pata*, dll.) menampilkan sub-baris *background vocals* di notch *Collapsed* maupun *Expanded*.
+
+---
+
+### Keputusan 121: Deteksi & Pelipatan Otomatis Background Vocals Tumpang-Tindih (Echo & Ad-Lib)
+
+- **Tanggal**: 2026-12-21
+- **Konteks**:
+  Sejumlah lagu (seperti *the cure* – Olivia Rodrigo, *Die For You (Remix)*, *Takut*, *SO ASU*, *Nina*, *Merindumu lagi*, dll.) memiliki vokal latar / gema yang oleh penyedia lirik (`SpicyLyrics`, `lrc.red`, `LyricsPlus` Apple source) dikeluarkan sebagai paragraf berurutan dengan rentang waktu tumpang tindih tanpa tag `x-bg` maupun `isBackground`, serta tanpa tanda kurung `(...)`. Akibatnya, baris echo ikut tampil sejajar sebagai baris utama biasa alih-alih sub-baris redup di bawah baris lead.
+- **Implementasi**:
+  1. **Pelipatan Baris Tumpang-Tindih Universal (`MediaViewModel.cs`)**:
+     - Menambahkan `FoldOverlappingBackgroundLines()`, `ShouldFoldAsOverlappingBackground()`, dan `TokenizeLyricWords()` di akhir jalur sinkron `ApplyLyricsResult()` sehingga berlaku seragam bagi seluruh penyedia lirik maupun data cache `v9`.
+     - Memvalidasi jarak mulai (`shiftSec >= 0,25s`) dan tumpang tindih waktu (`overlapSec >= 0,25s`) dengan dua aturan ketat:
+       - **Aturan Echo**: jumlah token baris kedua $\le$ baris pertama $+ 1$ dan rasio kata sama $\ge 0,99$ (atau $\ge 0,70$ bila `overlapSec >= 0,75s` atau $\le 2$ kata).
+       - **Aturan Ad-Lib / Vokalisasi Singkat**: `overlapSec >= 0,35s`, panjang $\le 3$ kata ($\le 22$ karakter), serta terdiri dari kata seruan (*oh/ah/ooh/yeah/la/hmm*) atau token pendek ($\le 3$ huruf) setelah baris lead minimal 3 kata.
+     - Melipat teks dan suku kata karaoke baris echo ke `BackgroundText` / `BackgroundSyllables` milik baris utama sebelumnya serta memperpanjang `EndTime` hingga akhir gema, tanpa memicu pelipatan berantai pada baris berikutnya.
+  2. **Stabilisasi Tinggi Baris Expanded (`NotchWindow.xaml`)**:
+     - Memindahkan properti pembungkus ke `<Style x:Key="ExpandedLeadLyricTextStyle">` pada `<Grid.Resources>` dengan `DataTrigger` `HasBackgroundText == True` yang mengubah baris utama menjadi 1 baris (`TextWrapping="NoWrap"`, `TextTrimming="CharacterEllipsis"`, `MaxHeight="18"`) agar pasangan Lead + Background tidak pernah terpotong secara vertikal di dalam `<Border Height="36">`.
+- **Hasil**:
+  Lagu dengan vokal gema/latar tumpang tindih tanpa tag `x-bg` maupun tanda kurung kini otomatis menampilkan vokal latar redup bersuku kata tepat di bawah baris utama pada mode *Expanded* dan *Collapsed* tanpa memecah lirik utama lagu lain.
+
+---
+
+### Keputusan 122: Perbaikan *Translate Failed* (HTTP 429 GTX) & *Multi-Endpoint Fallback*
+
+- **Tanggal**: 2026-12-21
+- **Konteks**:
+  Pengguna melaporkan fitur terjemahan menampilkan *"Translation failed. Check internet connection."* meskipun internet aktif. Dari log aplikasi (`notchwin-20261216.log` dan `notchwin-20261221.log`), endpoint tunggal `translate.googleapis.com/translate_a/single?client=gtx` mengembalikan `429 (Too Many Requests)` dan langsung ditangkap sebagai error koneksi tanpa endpoint cadangan.
+- **Implementasi**:
+  1. **Rantai Endpoint Cadangan & *Cooldown* (`TranslationService.cs`)**:
+     - Mengganti ketergantungan tunggal `client=gtx` dengan rantai endpoint prioritas: `dict-chrome-ex` (`translate.googleapis.com`), `clients5.google.com/translate_a/t`, `client=at`, `translate.google.com`, `client=gtx`, serta fallback `MyMemory` (ketika bahasa sumber eksplisit $\le 500$ karakter).
+     - Memperbarui `User-Agent` menjadi Chrome desktop standar, menambahkan POST otomatis untuk teks $> 1200$ karakter, memperbaiki pembacaan romanisasi (`segment[3]` / `dt=rm`), melacak *cooldown* 3 menit bagi endpoint yang terkena `429`, serta membedakan pesan error `429` vs error HTTP vs error jaringan nyata.
+  2. **Debounce & State UI (`TranslateViewModel.cs`, `NotchWindow.xaml`)**:
+     - Menaikkan debounce pengetikan menjadi `650 ms`, mencegah pembatalan permintaan lama mematikan indikator `IsTranslating` permintaan terbaru, membersihkan hasil lama saat error, serta menyembunyikan placeholder hasil ketika pesan error aktif.
+- **Hasil**:
+  Terjemahan kembali berjalan normal dan cepat tanpa terhenti oleh limit `429` pada `client=gtx`.
+
+---
+
+### Keputusan 123: Optimasi Besar-Besaran Seluruh Fitur (*Visual Tree, GPU/FPS, Polling, Cache & Startup*)
+
+- **Tanggal**: 2026-12-21
+- **Konteks**:
+  Audit menyeluruh menunjukkan baseline proses idle masih ~160,4 MB Working Set / ~207,3 MB Private Memory, 1.539 Handles, 109,27 MB disk `LyricsCache` (termasuk ~84 MB file skema lama), 24 UserControl maskot aktif bersamaan, animasi XAML/C# tanpa batas `DesiredFrameRate`, polling WMI/Bluetooth berkala, 7 `HttpClient` terpisah, serta penulisan log disk unbuffered.
+- **Implementasi**:
+  1. **Visual Tree & Window Lifecycle (`MochiPetControl.xaml/.cs`, `LazyTabBehavior.cs`, `NotchWindow.xaml`, `SettingsWindow.xaml.cs`, `LocalizationService.cs`)**:
+     - Mengubah 4 varian kontrol maskot di `MochiPetControl` menjadi lazy `ContentPresenter` tunggal (`ActivePetHost`) dan melepaskan `WelcomePet` pasca sapaan maupun saat fitur maskot dimatikan.
+     - Membungkus 5 tab sekunder penuh (*Prayer*, *Water*, *Clipboard*, *Timer*, *Translate*) dengan `LazyTabBehavior.DeferredTemplate` agar visual tree tidak dibuat sampai tab dibuka.
+     - Mengizinkan `SettingsWindow` ditutup penuh (`Close()`) + `TrimMemory`, serta memuat hanya kamus bahasa aktif di `LocalizationService`.
+  2. **GPU & Frame Rate (`NotchWindow.xaml/.cs`, `MusicVisualizer.xaml.cs`, kontrol maskot, `MediaViewModel.cs`, `NotchWindow.OutlineFx.cs`, `TimerStopwatchViewModel.cs`)**:
+     - Menetapkan `DesiredFrameRate="24"` pada Storyboard berulang, `MusicVisualizer`, maskot, dan 13 animasi cuaca; mengganti `BitmapScalingMode` kecil ke `LowQuality` serta menghapus 3 `DropShadowEffect` tersisa.
+     - Meng-gate timer karaoke `33ms` agar turun ke `350ms` ketika lirik/media tidak tampil, dan mengganti pencarian lirik linear menjadi cursor-hint + binary search $O(1)$/$O(\log N)$.
+  3. **Polling OS & Timer (`BrightnessService.cs`, `VolumeService.cs`, `PrivacyService.cs`, `PetCompanionService.cs`, `FullscreenDetector.cs`, `ScreenTimeService.cs`, `PrayerTimesService.cs`, `WaterTrackerService.cs`)**:
+     - Melonggarkan fallback polling (WMI brightness 15s $\rightarrow$ 120s, Bluetooth 8s $\rightarrow$ 45s, Privacy mic 4s $\rightarrow$ 5–8s via `OpenProcess`/`GetExitCodeProcess`, Prayer 10s $\rightarrow$ 45s adaptif, Water 5s $\rightarrow$ 10s).
+     - Menambahkan jalur cepat 2s di `PetCompanionService` bila tidak ada subscriber `FrameUpdated`, serta memicu `FullscreenDetector.RefreshNow()` pada event `EVENT_SYSTEM_FOREGROUND` (fallback 2,5s $\rightarrow$ 7,5s).
+  4. **Memori Data, Audio & Cache (`LyricsService.cs`, `SoundNotificationService.cs`, `ClipboardItem.cs`, `ClipboardService.cs`)**:
+     - Menghapus file legacy non-`v9` di `LyricsCache` secara asinkron, membatasi kuota `v9` (150 file / 30 MB / 60 hari), memangkas `maxCandidates` ($20 \rightarrow 8$) dan RAM cache ($20 \rightarrow 5$).
+     - Mengubah seluruh buffer WAV & `adhan_takbir.wav` (`3,74 MB`) ke lazy loading, dan memindahkan blob PNG clipboard dari RAM/JSON ke folder cache `clipboard_images`.
+  5. **Phased Startup, HTTP Pooling & Logging (`SharedHttpClient.cs`, `NotchViewModel.cs`, `MediaService.cs`, `App.xaml.cs`)**:
+     - Konsolidasi 7 `HttpClient` ke satu `SocketsHttpHandler`, menunda inisialisasi Tier 2 (`700ms`), mengaktifkan `buffered: true` di Serilog, dan memindahkan log hover/media berulang ke `Debug`.
+- **Hasil**:
+  Aplikasi jauh lebih ringan di RAM, disk, CPU idle, GPU compositing, serta waktu startup tetap instan tanpa mengurangi fungsionalitas atau kehalusan animasi.

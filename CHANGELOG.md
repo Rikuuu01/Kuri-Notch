@@ -4,6 +4,25 @@ All notable changes to **Kuri (DynamicNotchWindows)** are documented in this fil
 
 ---
 
+## [v1.5.0] — 2026-12-25
+
+### ✨ New Features
+- **AI Translate Tab**:
+  - Added a dedicated **Translate** tab with automatic source language detection, tone controls (`Natural`, `Formal`, `Casual`), and optional Gemini / OpenAI API key refinement.
+  - Built resilient multi-endpoint translation fallbacks (`dict-chrome-ex`, `clients5`, `client=at`, `MyMemory`) with rate-limit cooldowns, POST support for long text, and romanization/pronunciation extraction.
+- **Apple Music-Style Background Vocals**:
+  - Added **LyricsPlus (Apple Music `isBackground`)** and multi-line `<p ttm:role="x-bg">` support alongside parenthesized `(...)` splitting and automatic **overlapping echo/ad-lib detection** across all lyrics providers (Expanded & Collapsed modes).
+- **Notification Stacking & Do Not Disturb (DND)**:
+  - Smooth animated notification stacking (extends up to 2 cards and stacks older items below 3+), hover-to-open notch expansion while notifications are active, and a **DND** toggle that still prioritizes Prayer, Timer, and Water alarms.
+
+### ⚡ Performance Optimization & Stability
+- **Lazy Visual Tree & Mascots**: Replaced 4 eager mascot instances per `MochiPetControl` slot with a single on-demand `ActivePetHost`, deferred inflation for secondary tabs (*Prayer*, *Water*, *Clipboard*, *Timer*, *Translate*), closed & trimmed `SettingsWindow` memory on exit, and kept only the active language dictionary loaded.
+- **GPU & Frame Rate Tuning**: Capped repeating animations (visualizer, download arrows, mascots, and weather particles) at `24 FPS`, removed remaining `DropShadowEffect` passes, switched small thumbnail scaling to `LowQuality`, and gated `33ms` karaoke ticks + $O(1)$ cursor-hint lyrics search when hidden.
+- **Lower OS Polling & Cleaner Caches**: Relaxed fallback WMI (`120s`), Bluetooth (`45s`), Privacy (`OpenProcess` zero-allocation PID check), Prayer, Water, and `FullscreenDetector` (`EVENT_SYSTEM_FOREGROUND` + `7.5s` fallback) polling; pruned `935` legacy non-`v9` `LyricsCache` files automatically with LRU/size caps; lazy-loaded WAV & adzan audio; offloaded clipboard image blobs to disk; unified 7 `HttpClient`s via `SharedHttpClient`; and enabled buffered logging.
+- **UX Fixes**: Fixed Slim Bar hover hit-test precision, cleared stale media state when players close, removed accidental `Esc` app termination, removed seconds from Screen Time display, and eliminated expanded background-lyric row clipping.
+
+---
+
 ## [v1.3.0] — 2026-11-25
 
 ### ✨ New Features

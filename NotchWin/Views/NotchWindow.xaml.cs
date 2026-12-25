@@ -285,7 +285,7 @@ public partial class NotchWindow : Window
 
 	// Overlay HWND hanya sebesar konten notch agar permukaan layered window tidak
 	// selalu 1400x880 saat collapsed (software rasterization ikut mengecil).
-	private const double OverlayCollapsedHeight = 180.0;
+	private const double OverlayCollapsedHeight = 220.0;
 	private const double OverlayExpandedHeight = 880.0;
 	private const double OverlayMaxWidth = 1400.0;
 	private DispatcherTimer? _overlayWindowSettleTimer;
@@ -1603,6 +1603,8 @@ public partial class NotchWindow : Window
 
 		ViewModel.PropertyChanged += OnViewModelPropertyChanged;
 		ViewModel.Download.PropertyChanged += OnDownloadPropertyChanged;
+		ViewModel.NotificationStackedPulseRequested += OnNotificationStackedPulseRequested;
+		ViewModel.NotificationAdvancedRequested += OnNotificationAdvancedRequested;
 		RegisterOutlineFxHandlers();
 
 
@@ -2997,10 +2999,9 @@ public partial class NotchWindow : Window
 		{
 			EasingMode = EasingMode.EaseOut
 		};
-		BackEase popEase = new BackEase
+		QuarticEase popEase = new QuarticEase
 		{
-			EasingMode = EasingMode.EaseOut,
-			Amplitude = 0.22
+			EasingMode = EasingMode.EaseOut
 		};
 		DoubleAnimation slideDown = new DoubleAnimation
 		{
@@ -3101,7 +3102,7 @@ public partial class NotchWindow : Window
 			WelcomeOverlay.BeginAnimation(UIElement.OpacityProperty,
 				new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(200)) { EasingFunction = easeOut });
 
-			BackEase pop = new() { EasingMode = EasingMode.EaseOut, Amplitude = 0.35 };
+			QuarticEase pop = new() { EasingMode = EasingMode.EaseOut };
 			WelcomePetScale.BeginAnimation(ScaleTransform.ScaleXProperty,
 				new DoubleAnimation(1.3, TimeSpan.FromMilliseconds(520)) { EasingFunction = pop, BeginTime = TimeSpan.FromMilliseconds(60) });
 			WelcomePetScale.BeginAnimation(ScaleTransform.ScaleYProperty,
@@ -3505,6 +3506,7 @@ public partial class NotchWindow : Window
 			{
 				_topmostAssertQueued = false;
 				AssertTopmost(force: true);
+				ViewModel?.RefreshFullscreenCheck();
 			}));
 		}
 		catch
@@ -4119,10 +4121,8 @@ public partial class NotchWindow : Window
 
 			double barWidth = Math.Max(1.0, bottomRight.X - topLeft.X);
 			double barHeight = Math.Max(1.0, bottomRight.Y - topLeft.Y);
-			double notchScale = Math.Max(0.5, Math.Min(2.0, ViewModel?.NotchScale ?? 1.0)) * 1.2;
-			double targetWidth = Math.Max(ViewModel?.TargetWidth ?? 295.0, 220.0) * notchScale;
-			double width = Math.Max(barWidth, targetWidth * dpiX) + (8.0 * dpiX);
-			double height = Math.Max(barHeight, 32.0 * notchScale * dpiY) + (4.0 * dpiY);
+			double width = barWidth + (4.0 * dpiX);
+			double height = barHeight + (6.0 * dpiY);
 			double centerX = topLeft.X + (barWidth / 2.0);
 			rect = new Rect(centerX - (width / 2.0), topLeft.Y - (2.0 * dpiY), width, height);
 			_slimBarHoverRect = rect;
@@ -4775,7 +4775,7 @@ public void ApplyNotchScale(double scale, bool animate = true)
 
 
 
-			BackEase easingFunction = new BackEase
+			QuarticEase easingFunction = new QuarticEase
 
 
 
@@ -4791,15 +4791,7 @@ public void ApplyNotchScale(double scale, bool animate = true)
 
 
 
-				EasingMode = EasingMode.EaseOut,
-
-
-
-
-
-
-
-				Amplitude = 0.22
+				EasingMode = EasingMode.EaseOut
 
 
 
@@ -5735,6 +5727,11 @@ public void ApplyNotchScale(double scale, bool animate = true)
 
 
 			_settingsWindow = new SettingsWindow(viewModel);
+			_settingsWindow.Closed += delegate
+			{
+				_settingsWindow = null;
+				MemoryManagementService.Instance.TrimMemory("Settings Window Closed");
+			};
 
 
 
@@ -7688,7 +7685,7 @@ public void ApplyNotchScale(double scale, bool animate = true)
 					if (!_wasCursorInsideNotch)
 					{
 						_wasCursorInsideNotch = true;
-						Log.Information("[NCHITTEST] Cursor entered notch area: State={State}, Widget={Widget}, Pt=({X:0.0},{Y:0.0})",
+						Log.Debug("[NCHITTEST] Cursor entered notch area: State={State}, Widget={Widget}, Pt=({X:0.0},{Y:0.0})",
 							ViewModel?.CurrentState, ViewModel?.WidgetHost?.CurrentWidgetType, hitPoint.X, hitPoint.Y);
 					}
 					handled = true;
@@ -8080,7 +8077,7 @@ public void ApplyNotchScale(double scale, bool animate = true)
 
 
 		IEasingFunction easingFunction = (flag && flag2)
-			? (IEasingFunction)new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.28 }
+			? (IEasingFunction)new QuinticEase { EasingMode = EasingMode.EaseOut }
 			: new QuarticEase { EasingMode = EasingMode.EaseOut };
 
 
@@ -9191,7 +9188,7 @@ public void ApplyNotchScale(double scale, bool animate = true)
 
 
 
-				EasingFunction = new BackEase
+				EasingFunction = new QuarticEase
 
 
 
@@ -9200,14 +9197,6 @@ public void ApplyNotchScale(double scale, bool animate = true)
 
 
 				{
-
-
-
-
-
-
-
-					Amplitude = 0.2,
 
 
 
@@ -9583,7 +9572,7 @@ public void ApplyNotchScale(double scale, bool animate = true)
 	private void PillBorder_MouseEnter(object sender, MouseEventArgs e)
 	{
 		_wasCursorInsideNotch = true;
-		Log.Information("[NotchHover] PillBorder_MouseEnter: State={State}, Widget={Widget}",
+		Log.Debug("[NotchHover] PillBorder_MouseEnter: State={State}, Widget={Widget}",
 			ViewModel?.CurrentState, ViewModel?.WidgetHost?.CurrentWidgetType);
 
 		if (ViewModel != null && ViewModel.IsNotificationDropdownActive && PillContainer != null)
@@ -9839,10 +9828,9 @@ public void ApplyNotchScale(double scale, bool animate = true)
 			return;
 		}
 
-		var springEase = new BackEase
+		var springEase = new QuarticEase
 		{
-			EasingMode = EasingMode.EaseOut,
-			Amplitude = 0.35
+			EasingMode = EasingMode.EaseOut
 		};
 
 		var fadeEase = new CubicEase
@@ -9932,7 +9920,7 @@ public void ApplyNotchScale(double scale, bool animate = true)
 		if (ViewModel?.CurrentState != NotchState.Collapsed || MediaLeftTimerSlot == null) return;
 		if (ViewModel.IsCollapsedTimerPhaseActive != true) return;
 
-		var springEase = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.35 };
+		var springEase = new QuarticEase { EasingMode = EasingMode.EaseOut };
 		var fadeEase = new CubicEase { EasingMode = EasingMode.EaseOut };
 		var inDuration = TimeSpan.FromMilliseconds(420);
 		var inFadeDuration = TimeSpan.FromMilliseconds(240);
@@ -10379,15 +10367,8 @@ public void ApplyNotchScale(double scale, bool animate = true)
 
 
 
-			Log.Information("Escape key pressed -> Closing NotchWin");
-
-
-
-
-
-
-
-			Close();
+			// Keybind Esc untuk menutup aplikasi dihapus; Esc tidak boleh menutup NotchWin.
+			return;
 
 
 
@@ -11002,7 +10983,7 @@ public void ApplyNotchScale(double scale, bool animate = true)
 
 
 
-		return new FrameworkElement[11] { SlideHomeCard, SlideControlCenterCard, SlideMediaCard, SlideWeatherCard, SlidePrayerCard, SlideWaterCard, SlideNoteCard, SlideClipboardCard, SlideTimerCard, SlideShelfCard, SlideScreenTimeCard };
+		return new FrameworkElement[12] { SlideHomeCard, SlideControlCenterCard, SlideMediaCard, SlideWeatherCard, SlidePrayerCard, SlideWaterCard, SlideNoteCard, SlideClipboardCard, SlideTimerCard, SlideShelfCard, SlideScreenTimeCard, SlideTranslateCard };
 
 
 
@@ -11039,6 +11020,7 @@ public void ApplyNotchScale(double scale, bool animate = true)
 		"timer" => SlideTimerCard,
 		"shelf" => SlideShelfCard,
 		"screentime" => SlideScreenTimeCard,
+		"translate" => SlideTranslateCard,
 		_ => null
 	};
 
@@ -11860,6 +11842,7 @@ public void ApplyNotchScale(double scale, bool animate = true)
 		_moduleNavMap["timer"] = (NavTab8, NavLabel8, NavIcon8, NavGroup8, NavDot8);
 		_moduleNavMap["shelf"] = (NavTab9, NavLabel9, NavIcon9, NavGroup9, NavDot9);
 		_moduleNavMap["screentime"] = (NavTab10, NavLabel10, NavIcon10, NavGroup10, NavDot10);
+		_moduleNavMap["translate"] = (NavTab11, NavLabel11, NavIcon11, NavGroup11, NavDot11);
 	}
 
 	public void SyncNavbarModuleConfiguration()
@@ -11873,7 +11856,7 @@ public void ApplyNotchScale(double scale, bool animate = true)
 		var activeIds = ViewModel?.ActiveModuleIds;
 		if (activeIds == null || activeIds.Count == 0)
 		{
-			activeIds = new string[11] { "home", "control", "media", "weather", "prayer", "water", "note", "clipboard", "timer", "shelf", "screentime" };
+			activeIds = new string[12] { "home", "control", "media", "weather", "prayer", "water", "note", "clipboard", "timer", "shelf", "screentime", "translate" };
 		}
 
 		NavTabsPanel.Children.Clear();
@@ -13940,6 +13923,7 @@ public void ApplyNotchScale(double scale, bool animate = true)
 
 
 
+				Timeline.SetDesiredFrameRate(animation, 24);
 				RainFgTranslate.BeginAnimation(TranslateTransform.YProperty, animation);
 
 
@@ -13948,6 +13932,7 @@ public void ApplyNotchScale(double scale, bool animate = true)
 
 
 
+				Timeline.SetDesiredFrameRate(animation2, 24);
 				RainFgTranslate.BeginAnimation(TranslateTransform.XProperty, animation2);
 
 
@@ -14044,6 +14029,7 @@ public void ApplyNotchScale(double scale, bool animate = true)
 
 
 
+				Timeline.SetDesiredFrameRate(animation3, 24);
 				RainMidTranslate.BeginAnimation(TranslateTransform.YProperty, animation3);
 
 
@@ -14052,6 +14038,7 @@ public void ApplyNotchScale(double scale, bool animate = true)
 
 
 
+				Timeline.SetDesiredFrameRate(animation4, 24);
 				RainMidTranslate.BeginAnimation(TranslateTransform.XProperty, animation4);
 
 
@@ -14148,6 +14135,7 @@ public void ApplyNotchScale(double scale, bool animate = true)
 
 
 
+				Timeline.SetDesiredFrameRate(animation5, 24);
 				RainBgTranslate.BeginAnimation(TranslateTransform.YProperty, animation5);
 
 
@@ -14156,6 +14144,7 @@ public void ApplyNotchScale(double scale, bool animate = true)
 
 
 
+				Timeline.SetDesiredFrameRate(animation6, 24);
 				RainBgTranslate.BeginAnimation(TranslateTransform.XProperty, animation6);
 
 
@@ -14252,6 +14241,7 @@ public void ApplyNotchScale(double scale, bool animate = true)
 
 
 
+				Timeline.SetDesiredFrameRate(animation7, 24);
 				SplashScale1.BeginAnimation(ScaleTransform.ScaleXProperty, animation7);
 
 
@@ -14268,6 +14258,7 @@ public void ApplyNotchScale(double scale, bool animate = true)
 
 
 
+				Timeline.SetDesiredFrameRate(animation8, 24);
 				RainSplash1.BeginAnimation(UIElement.OpacityProperty, animation8);
 
 
@@ -14380,6 +14371,7 @@ public void ApplyNotchScale(double scale, bool animate = true)
 
 
 
+				Timeline.SetDesiredFrameRate(animation9, 24);
 				SplashScale2.BeginAnimation(ScaleTransform.ScaleXProperty, animation9);
 
 
@@ -14396,6 +14388,7 @@ public void ApplyNotchScale(double scale, bool animate = true)
 
 
 
+				Timeline.SetDesiredFrameRate(animation10, 24);
 				RainSplash2.BeginAnimation(UIElement.OpacityProperty, animation10);
 
 
@@ -14508,6 +14501,7 @@ public void ApplyNotchScale(double scale, bool animate = true)
 
 
 
+				Timeline.SetDesiredFrameRate(animation11, 24);
 				SplashScale3.BeginAnimation(ScaleTransform.ScaleXProperty, animation11);
 
 
@@ -14524,6 +14518,7 @@ public void ApplyNotchScale(double scale, bool animate = true)
 
 
 
+				Timeline.SetDesiredFrameRate(animation12, 24);
 				RainSplash3.BeginAnimation(UIElement.OpacityProperty, animation12);
 
 
@@ -14652,6 +14647,7 @@ public void ApplyNotchScale(double scale, bool animate = true)
 
 
 
+				Timeline.SetDesiredFrameRate(animation13, 24);
 				SunGlowScale.BeginAnimation(ScaleTransform.ScaleXProperty, animation13);
 
 
@@ -15707,7 +15703,7 @@ public void ApplyNotchScale(double scale, bool animate = true)
 
 
 
-				BackEase easingFunction = new BackEase
+				QuarticEase easingFunction = new QuarticEase
 
 
 
@@ -15716,14 +15712,6 @@ public void ApplyNotchScale(double scale, bool animate = true)
 
 
 				{
-
-
-
-
-
-
-
-					Amplitude = 0.35,
 
 
 
@@ -16047,6 +16035,84 @@ public void ApplyNotchScale(double scale, bool animate = true)
 
 
 
+
+	private string GetCollapsedBackgroundLyric(int lyricIndex)
+	{
+		if (ViewModel?.Media == null || ViewModel.Media.IsActiveLyricInterlude) return string.Empty;
+		if (lyricIndex >= 0 && lyricIndex < ViewModel.Media.LyricsLines.Count)
+		{
+			return ViewModel.Media.LyricsLines[lyricIndex].BackgroundText ?? string.Empty;
+		}
+		return ViewModel.Media.ActiveBackgroundLyricText ?? string.Empty;
+	}
+
+	private double GetCollapsedLyricsChromeWidth()
+	{
+		double dynamicChrome = 126.0;
+		if (ViewModel != null)
+		{
+			if (ViewModel.ShowWeatherInCollapsedNotch) dynamicChrome += 50.0;
+			if (ViewModel.ShowBatteryInCollapsedNotch && ViewModel.Battery?.HasBattery == true) dynamicChrome += 48.0;
+			if (ViewModel.ShowPetInCollapsedNotch && ViewModel.IsPetEnabled) dynamicChrome += 26.0;
+		}
+		return dynamicChrome;
+	}
+
+	private double MeasureCollapsedLyricTextWidth(string text, double fontSize)
+	{
+		if (string.IsNullOrEmpty(text) || CollapsedLyricTextA == null) return 0.0;
+		TextBlock textBlock = CollapsedLyricTextA;
+		if (_collapsedLyricMeasureProbe == null)
+		{
+			_collapsedLyricMeasureProbe = new TextBlock
+			{
+				FontFamily = textBlock.FontFamily,
+				FontStyle = textBlock.FontStyle,
+				FontWeight = textBlock.FontWeight,
+				FontStretch = textBlock.FontStretch,
+				TextWrapping = TextWrapping.NoWrap
+			};
+			TextOptions.SetTextFormattingMode(_collapsedLyricMeasureProbe, TextOptions.GetTextFormattingMode(textBlock));
+			TextOptions.SetTextRenderingMode(_collapsedLyricMeasureProbe, TextOptions.GetTextRenderingMode(textBlock));
+		}
+		_collapsedLyricMeasureProbe.FontSize = fontSize;
+		_collapsedLyricMeasureProbe.Text = text;
+		_collapsedLyricMeasureProbe.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+		return _collapsedLyricMeasureProbe.DesiredSize.Width;
+	}
+
+	private void ApplyCollapsedSlotContent(
+		TextBlock leadText,
+		TextBlock leadOverlay,
+		Grid? bgHost,
+		TextBlock? bgTextBlock,
+		TextBlock? bgOverlayBlock,
+		string? lead,
+		string? bg)
+	{
+		string cleanLead = lead ?? string.Empty;
+		string cleanBg = bg ?? string.Empty;
+		bool hasBg = !string.IsNullOrWhiteSpace(cleanBg);
+
+		double leadSize = hasBg ? 11.0 : 12.0;
+		double maxTextWidth = Math.Max(140.0, NotchViewModel.MaxCollapsedLyricsWidth - GetCollapsedLyricsChromeWidth() - 10.0);
+		while (leadSize > 9.5 && MeasureCollapsedLyricTextWidth(cleanLead, leadSize) > maxTextWidth)
+		{
+			leadSize = Math.Max(9.5, leadSize - 0.5);
+		}
+
+		leadText.Text = cleanLead;
+		leadOverlay.Text = cleanLead;
+		leadText.FontSize = leadSize;
+		leadOverlay.FontSize = leadSize;
+
+		if (bgHost != null && bgTextBlock != null && bgOverlayBlock != null)
+		{
+			bgTextBlock.Text = cleanBg;
+			bgOverlayBlock.Text = cleanBg;
+			bgHost.Visibility = hasBg ? Visibility.Visible : Visibility.Collapsed;
+		}
+	}
 
 	private void AnimateCollapsedLyricChange(string newLyric, int lyricIndex)
 
@@ -16526,10 +16592,18 @@ public void ApplyNotchScale(double scale, bool animate = true)
 
 
 
-		incomingText.Text = newLyric;
-		incomingOverlay.Text = newLyric;
+		bool incomingIsA = ReferenceEquals(incomingText, CollapsedLyricTextA);
+		string bgText = GetCollapsedBackgroundLyric(lyricIndex);
+		ApplyCollapsedSlotContent(
+			incomingText,
+			incomingOverlay,
+			incomingIsA ? CollapsedBgHostA : CollapsedBgHostB,
+			incomingIsA ? CollapsedBgLyricTextA : CollapsedBgLyricTextB,
+			incomingIsA ? CollapsedBgLyricOverlayA : CollapsedBgLyricOverlayB,
+			newLyric,
+			bgText);
 
-		UpdateCollapsedLyricsWidth(newLyric);
+		UpdateCollapsedLyricsWidth(newLyric, bgText);
 
 
 
@@ -16865,8 +16939,15 @@ public void ApplyNotchScale(double scale, bool animate = true)
 
 
 
-			CollapsedLyricTextA.Text = text ?? string.Empty;
-			CollapsedLyricOverlayA.Text = text ?? string.Empty;
+			string bgText = GetCollapsedBackgroundLyric(lyricIndex);
+			ApplyCollapsedSlotContent(
+				CollapsedLyricTextA,
+				CollapsedLyricOverlayA,
+				CollapsedBgHostA,
+				CollapsedBgLyricTextA,
+				CollapsedBgLyricOverlayA,
+				text,
+				bgText);
 
 
 
@@ -16898,8 +16979,14 @@ public void ApplyNotchScale(double scale, bool animate = true)
 
 
 
-			CollapsedLyricTextB.Text = string.Empty;
-			CollapsedLyricOverlayB.Text = string.Empty;
+			ApplyCollapsedSlotContent(
+				CollapsedLyricTextB,
+				CollapsedLyricOverlayB,
+				CollapsedBgHostB,
+				CollapsedBgLyricTextB,
+				CollapsedBgLyricOverlayB,
+				string.Empty,
+				string.Empty);
 
 
 
@@ -16917,7 +17004,7 @@ public void ApplyNotchScale(double scale, bool animate = true)
 
 			CollapsedLyricSlotB.Opacity = 0.0;
 
-			UpdateCollapsedLyricsWidth(text);
+			UpdateCollapsedLyricsWidth(text, bgText);
 
 
 
@@ -17080,7 +17167,7 @@ public void ApplyNotchScale(double scale, bool animate = true)
 		}
 	}
 
-	private void UpdateCollapsedLyricsWidth(string? lyricText)
+	private void UpdateCollapsedLyricsWidth(string? lyricText, string? bgText = null)
 	{
 		if (ViewModel == null)
 		{
@@ -17098,37 +17185,23 @@ public void ApplyNotchScale(double scale, bool animate = true)
 			return;
 		}
 
-		TextBlock textBlock = CollapsedLyricTextA;
-
-		double MeasureWidth(string text, double fontSize)
+		string effectiveBg = bgText ?? ViewModel.Media.ActiveBackgroundLyricText ?? string.Empty;
+		bool hasBg = !string.IsNullOrWhiteSpace(effectiveBg);
+		double dynamicChrome = GetCollapsedLyricsChromeWidth();
+		double maxTextWidth = Math.Max(140.0, NotchViewModel.MaxCollapsedLyricsWidth - dynamicChrome - 10.0);
+		double leadSize = hasBg ? 11.0 : 12.0;
+		while (leadSize > 9.5 && MeasureCollapsedLyricTextWidth(lyricText, leadSize) > maxTextWidth)
 		{
-			if (_collapsedLyricMeasureProbe == null)
-			{
-				_collapsedLyricMeasureProbe = new TextBlock
-				{
-					FontFamily = textBlock.FontFamily,
-					FontStyle = textBlock.FontStyle,
-					FontWeight = textBlock.FontWeight,
-					FontStretch = textBlock.FontStretch,
-					TextWrapping = TextWrapping.NoWrap
-				};
-				TextOptions.SetTextFormattingMode(_collapsedLyricMeasureProbe, TextOptions.GetTextFormattingMode(textBlock));
-				TextOptions.SetTextRenderingMode(_collapsedLyricMeasureProbe, TextOptions.GetTextRenderingMode(textBlock));
-			}
-			_collapsedLyricMeasureProbe.FontSize = fontSize;
-			_collapsedLyricMeasureProbe.Text = text;
-			_collapsedLyricMeasureProbe.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-			return _collapsedLyricMeasureProbe.DesiredSize.Width;
+			leadSize = Math.Max(9.5, leadSize - 0.5);
 		}
 
-		double mainWidth = MeasureWidth(lyricText, textBlock.FontSize);
+		double mainWidth = MeasureCollapsedLyricTextWidth(lyricText, leadSize);
+		if (hasBg)
+		{
+			mainWidth = Math.Max(mainWidth, MeasureCollapsedLyricTextWidth(effectiveBg, 9.0));
+		}
 
-		double dynamicChrome = 92.0;
-		if (ViewModel.ShowWeatherInCollapsedNotch) dynamicChrome += 50.0;
-		if (ViewModel.ShowBatteryInCollapsedNotch && ViewModel.Battery?.HasBattery == true) dynamicChrome += 48.0;
-		if (ViewModel.ShowPetInCollapsedNotch && ViewModel.IsPetEnabled) dynamicChrome += 26.0;
-
-		double targetWidth = dynamicChrome + Math.Max(MinCollapsedLyricTextWidth, mainWidth) + 16.0;
+		double targetWidth = dynamicChrome + Math.Max(MinCollapsedLyricTextWidth, mainWidth) + 10.0;
 		targetWidth = Math.Min(targetWidth, NotchViewModel.MaxCollapsedLyricsWidth);
 		ViewModel.SetCollapsedLyricsWidthOverride(targetWidth);
 	}
@@ -17796,6 +17869,8 @@ public void ApplyNotchScale(double scale, bool animate = true)
 
 			ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
 				ViewModel.Download.PropertyChanged -= OnDownloadPropertyChanged;
+				ViewModel.NotificationStackedPulseRequested -= OnNotificationStackedPulseRequested;
+				ViewModel.NotificationAdvancedRequested -= OnNotificationAdvancedRequested;
 				ShutdownOutlineFx();
 				ViewModel.Shutdown();
 
@@ -18055,7 +18130,7 @@ public void ApplyNotchScale(double scale, bool animate = true)
 
 
 
-				EasingFunction = new BackEase
+				EasingFunction = new QuarticEase
 
 
 
@@ -18064,14 +18139,6 @@ public void ApplyNotchScale(double scale, bool animate = true)
 
 
 				{
-
-
-
-
-
-
-
-					Amplitude = 0.18,
 
 
 
@@ -18535,7 +18602,7 @@ public void ApplyNotchScale(double scale, bool animate = true)
 
 
 
-				EasingFunction = new BackEase
+				EasingFunction = new QuarticEase
 
 
 
@@ -18544,14 +18611,6 @@ public void ApplyNotchScale(double scale, bool animate = true)
 
 
 				{
-
-
-
-
-
-
-
-					Amplitude = 0.18,
 
 
 
@@ -18973,7 +19032,7 @@ public void ApplyNotchScale(double scale, bool animate = true)
 
 				Duration = TimeSpan.FromMilliseconds(380.0),
 
-				EasingFunction = new BackEase { Amplitude = 0.18, EasingMode = EasingMode.EaseOut }
+				EasingFunction = new QuarticEase { EasingMode = EasingMode.EaseOut }
 
 			};
 
@@ -19084,7 +19143,7 @@ public void ApplyNotchScale(double scale, bool animate = true)
 			return;
 		}
 
-		var springEase = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.35 };
+		var springEase = new QuarticEase { EasingMode = EasingMode.EaseOut };
 		var fadeEase = new CubicEase { EasingMode = EasingMode.EaseOut };
 		var outEase = new CubicEase { EasingMode = EasingMode.EaseIn };
 
@@ -19332,9 +19391,8 @@ public void ApplyNotchScale(double scale, bool animate = true)
 				From = NotificationSubNotchAnimTranslate.Y < -5.0 ? NotificationSubNotchAnimTranslate.Y : -30.0,
 				To = 0.0,
 				Duration = TimeSpan.FromMilliseconds(380.0),
-				EasingFunction = new BackEase
+				EasingFunction = new QuarticEase
 				{
-					Amplitude = 0.18,
 					EasingMode = EasingMode.EaseOut
 				}
 			};
@@ -19424,6 +19482,118 @@ public void ApplyNotchScale(double scale, bool animate = true)
 
 		e.Handled = true;
 		ViewModel?.DismissOrAdvanceNotification();
+	}
+
+	private void OnNotificationStackedPulseRequested(object? sender, EventArgs e)
+	{
+		Dispatcher.InvokeAsync(AnimateNotificationStackPulse);
+	}
+
+	private void OnNotificationAdvancedRequested(object? sender, EventArgs e)
+	{
+		Dispatcher.InvokeAsync(AnimateNotificationAdvanceSettle);
+	}
+
+	private void AnimateNotificationAdvanceSettle()
+	{
+		if (ViewModel?.CurrentState == NotchState.Expanded) return;
+
+		var easeOut = new QuarticEase { EasingMode = EasingMode.EaseOut };
+		if (CollapsedNotificationDropdownTranslate != null)
+		{
+			var slideUp = new DoubleAnimation(8.0, 0.0, TimeSpan.FromMilliseconds(210)) { EasingFunction = easeOut };
+			CollapsedNotificationDropdownTranslate.BeginAnimation(TranslateTransform.YProperty, slideUp);
+		}
+		if (CollapsedNotificationDropdownHost != null)
+		{
+			var fadeSettle = new DoubleAnimation(0.82, 1.0, TimeSpan.FromMilliseconds(190)) { EasingFunction = easeOut };
+			CollapsedNotificationDropdownHost.BeginAnimation(UIElement.OpacityProperty, fadeSettle);
+		}
+	}
+
+	private void AnimateNotificationStackPulse()
+	{
+		var easeOut = new QuarticEase { EasingMode = EasingMode.EaseOut };
+		var quadOut = new QuadraticEase { EasingMode = EasingMode.EaseOut };
+
+		if (ViewModel?.CurrentState == NotchState.Expanded)
+		{
+			if (NotificationSubNotchAnimTranslate != null)
+			{
+				var nudge = new DoubleAnimationUsingKeyFrames();
+				nudge.KeyFrames.Add(new EasingDoubleKeyFrame(3.0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(95)), quadOut));
+				nudge.KeyFrames.Add(new EasingDoubleKeyFrame(0.0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(220)), quadOut));
+				NotificationSubNotchAnimTranslate.BeginAnimation(TranslateTransform.YProperty, nudge);
+			}
+			StartOutlineAlertGlow();
+			return;
+		}
+
+		if (ViewModel?.NotificationQueueCount == 1 && SecondNotificationCard != null)
+		{
+			// Smoothly glide and scale in the 2nd card while Card 1 stays steady
+			var fadeIn = new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(240)) { EasingFunction = easeOut };
+			SecondNotificationCard.BeginAnimation(UIElement.OpacityProperty, fadeIn);
+
+			if (SecondNotificationCardTranslate != null)
+			{
+				var slideIn = new DoubleAnimation(-14.0, 0.0, TimeSpan.FromMilliseconds(260)) { EasingFunction = easeOut };
+				SecondNotificationCardTranslate.BeginAnimation(TranslateTransform.YProperty, slideIn);
+			}
+
+			if (SecondNotificationCardScale != null)
+			{
+				var scaleIn = new DoubleAnimation(0.96, 1.0, TimeSpan.FromMilliseconds(260)) { EasingFunction = easeOut };
+				SecondNotificationCardScale.BeginAnimation(ScaleTransform.ScaleXProperty, scaleIn);
+				SecondNotificationCardScale.BeginAnimation(ScaleTransform.ScaleYProperty, scaleIn);
+			}
+		}
+		else if (ViewModel?.NotificationQueueCount >= 2)
+		{
+			// Subtle single-layer pulse on the bottom stacked card + deck layers + badge
+			if (SecondNotificationCardScale != null)
+			{
+				var scale2 = new DoubleAnimationUsingKeyFrames();
+				scale2.KeyFrames.Add(new EasingDoubleKeyFrame(1.018, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(90)), quadOut));
+				scale2.KeyFrames.Add(new EasingDoubleKeyFrame(1.0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(220)), easeOut));
+				SecondNotificationCardScale.BeginAnimation(ScaleTransform.ScaleXProperty, scale2);
+				SecondNotificationCardScale.BeginAnimation(ScaleTransform.ScaleYProperty, scale2);
+			}
+
+			if (NotificationStackLayer1Translate != null)
+			{
+				var deck1 = new DoubleAnimation(-5.0, 0.0, TimeSpan.FromMilliseconds(240)) { EasingFunction = easeOut };
+				NotificationStackLayer1Translate.BeginAnimation(TranslateTransform.YProperty, deck1);
+			}
+			if (NotificationStackBackLayer1 != null)
+			{
+				var fade1 = new DoubleAnimation(0.35, 0.88, TimeSpan.FromMilliseconds(220)) { EasingFunction = easeOut };
+				NotificationStackBackLayer1.BeginAnimation(UIElement.OpacityProperty, fade1);
+			}
+
+			if (NotificationStackLayer2Translate != null)
+			{
+				var deck2 = new DoubleAnimation(-8.0, 0.0, TimeSpan.FromMilliseconds(280)) { EasingFunction = easeOut };
+				NotificationStackLayer2Translate.BeginAnimation(TranslateTransform.YProperty, deck2);
+			}
+			if (NotificationStackBackLayer2 != null)
+			{
+				var fade2 = new DoubleAnimation(0.2, 0.68, TimeSpan.FromMilliseconds(260)) { EasingFunction = easeOut };
+				NotificationStackBackLayer2.BeginAnimation(UIElement.OpacityProperty, fade2);
+			}
+
+			if (NotificationStackBadgeScale != null)
+			{
+				var badgePop = new DoubleAnimationUsingKeyFrames();
+				badgePop.KeyFrames.Add(new EasingDoubleKeyFrame(0.84, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(0))));
+				badgePop.KeyFrames.Add(new EasingDoubleKeyFrame(1.12, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(110)), quadOut));
+				badgePop.KeyFrames.Add(new EasingDoubleKeyFrame(1.0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(240)), easeOut));
+				NotificationStackBadgeScale.BeginAnimation(ScaleTransform.ScaleXProperty, badgePop);
+				NotificationStackBadgeScale.BeginAnimation(ScaleTransform.ScaleYProperty, badgePop);
+			}
+		}
+
+		StartOutlineAlertGlow();
 	}
 
 	private void AnimateNotificationDropdown(bool show)

@@ -17,9 +17,23 @@ namespace NotchWin.ViewModels
         public TimeSpan Time { get; set; }
         public TimeSpan? EndTime { get; set; }
         public string Text { get; set; } = string.Empty;
+
+        [ObservableProperty]
+        [NotifyPropertyChangedFor(nameof(HasBackgroundText))]
+        private string _backgroundText = string.Empty;
+
+        public bool HasBackgroundText => !string.IsNullOrWhiteSpace(BackgroundText);
         public bool IsInterlude { get; set; }
         public System.Collections.Generic.List<NotchWin.Models.SyllableItem> Syllables { get; set; } = new();
+        public System.Collections.Generic.List<NotchWin.Models.SyllableItem> BackgroundSyllables { get; set; } = new();
         public bool HasSyllables => Syllables != null && Syllables.Count > 0;
+        public bool HasBackgroundSyllables => BackgroundSyllables != null && BackgroundSyllables.Count > 0;
+
+        [ObservableProperty]
+        private double _backgroundFontSize = 10.0;
+
+        [ObservableProperty]
+        private double _backgroundOpacity = 0.35;
 
         [ObservableProperty]
         private bool _isActive;
@@ -72,13 +86,16 @@ namespace NotchWin.ViewModels
                 }
                 else if (Text.Length > 34)
                 {
-                    _activeFontSize = Math.Max(12.0, _baseFontSize + 0.5);
-                    _baseFontSize = Math.Max(10.5, _baseFontSize - 1.0);
+                    _activeFontSize = HasBackgroundText
+                        ? Math.Max(11.0, _baseFontSize - 0.5)
+                        : Math.Max(12.0, _baseFontSize + 0.5);
+                    _baseFontSize = Math.Max(10.0, _baseFontSize - 1.0);
                 }
             }
 
             FontSize = IsActive ? _activeFontSize : _baseFontSize;
             FontWeight = IsActive && _useBold ? FontWeights.Bold : FontWeights.Normal;
+            BackgroundFontSize = Math.Max(8.5, FontSize - 2.5);
         }
 
         public void SetActive(bool active, bool karaokeFill = false)
@@ -90,6 +107,8 @@ namespace NotchWin.ViewModels
                 FontWeight = _useBold ? FontWeights.Bold : FontWeights.Normal;
                 ForegroundBrush = karaokeFill ? KaraokeBaseBrush : Brushes.White;
                 Opacity = 1.0;
+                BackgroundFontSize = Math.Max(9.5, _activeFontSize - 2.8);
+                BackgroundOpacity = 0.72;
             }
             else
             {
@@ -97,6 +116,8 @@ namespace NotchWin.ViewModels
                 FontWeight = FontWeights.Normal;
                 ForegroundBrush = InactiveBrush;
                 Opacity = 0.50;
+                BackgroundFontSize = Math.Max(8.5, _baseFontSize - 2.0);
+                BackgroundOpacity = 0.32;
             }
         }
 

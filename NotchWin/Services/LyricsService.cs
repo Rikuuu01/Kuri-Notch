@@ -19,10 +19,20 @@ namespace NotchWin.Services
         private readonly ITtmlLyricsService _ttmlService = new TtmlLyricsService();
         private readonly ILrcRedLyricsService _lrcRedService = new LrcRedLyricsService();
 
-        private static readonly HttpClient _httpClient = new HttpClient
+        private static readonly HttpClient _httpClient = new HttpClient(SharedHttpClient.Handler, disposeHandler: false)
         {
             Timeout = TimeSpan.FromSeconds(5)
         };
+
+        private const int MaxInMemoryCacheEntries = 5;
+        private const int MaxDiskCacheFiles = 150;
+        private const long MaxDiskCacheBytes = 30L * 1024 * 1024;
+        private static readonly TimeSpan MaxDiskCacheAge = TimeSpan.FromDays(60);
+        private static readonly JsonSerializerOptions _readCaseInsensitiveOptions = new()
+        {
+            PropertyNameCaseInsensitive = true
+        };
+        private static int _diskMaintenanceStarted;
 
         private readonly ConcurrentDictionary<string, LyricsFetchResult> _cache = new();
         private static readonly Regex TimestampRegex = new Regex(@"\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]", RegexOptions.Compiled);
@@ -41,7 +51,8 @@ namespace NotchWin.Services
             // v4: cache menyimpan daftar kandidat termasuk syllable sync dengan preserving whitespace (spasi antar kata utuh).
             // v5: cache menyimpan daftar kandidat termasuk penyedia lrc.red.
             // v6: cache menyimpan kandidat lengkap termasuk official Spicy Lyrics Developer API.
-            return Path.Combine(_cacheDirectory, $"v7-{hash}.json");
+            // v9: menyertakan AppleMusic/LyricsPlus, multi-item Background, serta skor prioritas background vocals.
+            return Path.Combine(_cacheDirectory, $"v9-{hash}.json");
         }
 
         static LyricsService()
@@ -58,6 +69,90 @@ namespace NotchWin.Services
             {
                 Log.Debug(ex, "Failed to create LyricsCache directory");
             }
+        }
+
+        public LyricsService()
+        {
+            ScheduleDiskCacheMaintenance();
+        }
+
+        private static void ScheduleDiskCacheMaintenance()
+        {
+            if (Interlocked.Exchange(ref _diskMaintenanceStarted, 1) != 0)
+            {
+                return;
+            }
+
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await Task.Delay(6000).ConfigureAwait(false);
+                    if (!Directory.Exists(_cacheDirectory))
+                    {
+                        return;
+                    }
+
+                    var cutoffUtc = DateTime.UtcNow - MaxDiskCacheAge;
+                    var v9Files = new List<FileInfo>();
+                    int deletedLegacy = 0;
+
+                    foreach (var file in new DirectoryInfo(_cacheDirectory).EnumerateFiles("*.json"))
+                    {
+                        if (!file.Name.StartsWith("v9-", StringComparison.OrdinalIgnoreCase))
+                        {
+                            try
+                            {
+                                file.Delete();
+                                deletedLegacy++;
+                            }
+                            catch { }
+                            continue;
+                        }
+
+                        if (file.LastWriteTimeUtc < cutoffUtc)
+                        {
+                            try
+                            {
+                                file.Delete();
+                            }
+                            catch { }
+                            continue;
+                        }
+
+                        v9Files.Add(file);
+                    }
+
+                    long totalBytes = v9Files.Sum(f => f.Length);
+                    if (v9Files.Count > MaxDiskCacheFiles || totalBytes > MaxDiskCacheBytes)
+                    {
+                        v9Files.Sort((a, b) => a.LastWriteTimeUtc.CompareTo(b.LastWriteTimeUtc));
+                        int idx = 0;
+                        int remaining = v9Files.Count;
+                        while (idx < v9Files.Count && (remaining > MaxDiskCacheFiles || totalBytes > MaxDiskCacheBytes))
+                        {
+                            var f = v9Files[idx++];
+                            try
+                            {
+                                long len = f.Length;
+                                f.Delete();
+                                totalBytes -= len;
+                                remaining--;
+                            }
+                            catch { }
+                        }
+                    }
+
+                    if (deletedLegacy > 0)
+                    {
+                        Log.Information("LyricsCache maintenance removed {Count} legacy cache files.", deletedLegacy);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Log.Debug(ex, "LyricsCache maintenance skipped");
+                }
+            });
         }
 
         public async Task<LyricsFetchResult> GetLyricsCandidatesAsync(string rawTitle, string rawArtist, TimeSpan duration, CancellationToken ct = default)
@@ -81,13 +176,10 @@ namespace NotchWin.Services
                 try
                 {
                     var cachedJson = await File.ReadAllTextAsync(diskPath, ct);
-                    var diskResult = JsonSerializer.Deserialize<LyricsFetchResult>(cachedJson, new JsonSerializerOptions
-                    {
-                        PropertyNameCaseInsensitive = true
-                    });
+                    var diskResult = JsonSerializer.Deserialize<LyricsFetchResult>(cachedJson, _readCaseInsensitiveOptions);
                     if (diskResult != null && diskResult.Candidates.Count > 0)
                     {
-                        if (_cache.Count > 20) _cache.Clear();
+                        if (_cache.Count >= MaxInMemoryCacheEntries) _cache.Clear();
                         _cache[cacheKey] = diskResult;
                         Log.Information("Loaded {Count} lyrics candidates from persistent disk cache for '{Title}'", diskResult.Candidates.Count, cleanTitle);
                         return diskResult;
@@ -134,15 +226,15 @@ namespace NotchWin.Services
                     };
                 }
 
-                // TTML Syllable query + lrc.red + Exact LRCLIB + Search LRCLIB berjalan paralel.
-                Task<LyricsCandidate?> ttmlTask = Task.FromResult<LyricsCandidate?>(null);
+                // TTML/Syllable query (SpicyLyrics + LyricsPlus/AppleMusic + BetterLyrics) + lrc.red + Exact LRCLIB + Search LRCLIB berjalan paralel.
+                Task<List<LyricsCandidate>> ttmlTask = Task.FromResult(new List<LyricsCandidate>());
                 Task<List<LyricsCandidate>> lrcRedTask = Task.FromResult(new List<LyricsCandidate>());
                 Task<LrcLibDto?> exactTask = Task.FromResult<LrcLibDto?>(null);
                 Task<List<(LrcLibDto Dto, double Score)>> searchTask = Task.FromResult(new List<(LrcLibDto, double)>());
 
                 if (!string.IsNullOrWhiteSpace(cleanTitle))
                 {
-                    ttmlTask = _ttmlService.GetSyllableLyricsAsync(cleanTitle, primaryArtist, duration, ct);
+                    ttmlTask = _ttmlService.GetSyllableCandidatesAsync(cleanTitle, primaryArtist, duration, ct);
                     if (AppSettings.Current?.IsLrcRedEnabled != false)
                     {
                         lrcRedTask = _lrcRedService.GetCandidatesAsync(cleanTitle, primaryArtist, duration, ct);
@@ -158,14 +250,20 @@ namespace NotchWin.Services
 
                 await Task.WhenAll(ttmlTask, lrcRedTask, exactTask, searchTask);
 
-                var ttmlCandidate = ttmlTask.Result;
+                var ttmlCandidates = ttmlTask.Result;
                 var lrcRedCandidates = lrcRedTask.Result;
                 var exact = exactTask.Result;
                 var search1 = searchTask.Result;
 
-                if (ttmlCandidate != null && ttmlCandidate.Result.Found)
+                if (ttmlCandidates != null)
                 {
-                    merged["syllable:spicylyrics"] = ttmlCandidate;
+                    foreach (var ttmlItem in ttmlCandidates)
+                    {
+                        if (ttmlItem != null && ttmlItem.Result.Found)
+                        {
+                            merged[$"syllable:{ttmlItem.Provider}:{ttmlItem.Id}"] = ttmlItem;
+                        }
+                    }
                 }
 
                 if (lrcRedCandidates != null)
@@ -220,6 +318,15 @@ namespace NotchWin.Services
                     }
                 }
 
+                // Prioritaskan kandidat yang benar-benar memiliki background vocals (mis. AppleMusic/LyricsPlus atau lrc.red x-bg)
+                foreach (var c in merged.Values)
+                {
+                    if (c.Result.Found && c.Result.Lines.Any(l => l.HasBackgroundText))
+                    {
+                        c.Score += 220.0;
+                    }
+                }
+
                 // Presedensi Auto:
                 // 1. Kandidat Syllable-synced terbaik (Spicy Lyrics vs lrc.red).
                 // 2. Kandidat Synced terbaik (lrc.red atau LRCLIB).
@@ -271,7 +378,7 @@ namespace NotchWin.Services
                 if (merged.Count == 0 || autoCandidate == null)
                 {
                     Log.Information("Lyrics not found for '{Title}' by '{Artist}'", cleanTitle, cleanArtist);
-                    if (_cache.Count > 20) _cache.Clear();
+                    if (_cache.Count >= MaxInMemoryCacheEntries) _cache.Clear();
                     _cache[cacheKey] = LyricsFetchResult.Empty;
                     return LyricsFetchResult.Empty;
                 }
@@ -285,7 +392,7 @@ namespace NotchWin.Services
 
                 autoCandidate ??= ordered[0];
 
-                const int maxCandidates = 20;
+                const int maxCandidates = 8;
                 var selected = ordered.Take(maxCandidates).ToList();
                 if (!selected.Contains(autoCandidate) && selected.Count > 0)
                 {
@@ -298,7 +405,7 @@ namespace NotchWin.Services
                     AutoCandidateId = autoCandidate.Id
                 };
 
-                if (_cache.Count > 20) _cache.Clear();
+                if (_cache.Count >= MaxInMemoryCacheEntries) _cache.Clear();
                 _cache[cacheKey] = result;
 
                 // Persist to offline disk cache asynchronously
@@ -343,10 +450,7 @@ namespace NotchWin.Services
                 }
 
                 var json = await response.Content.ReadAsStringAsync(ct);
-                var item = JsonSerializer.Deserialize<LrcLibDto>(json, new JsonSerializerOptions
-                {
-                    PropertyNameCaseInsensitive = true
-                });
+                var item = JsonSerializer.Deserialize<LrcLibDto>(json, _readCaseInsensitiveOptions);
 
                 if (item != null && (!string.IsNullOrWhiteSpace(item.SyncedLyrics) || !string.IsNullOrWhiteSpace(item.PlainLyrics) || item.Instrumental == true))
                 {
@@ -373,10 +477,7 @@ namespace NotchWin.Services
                 }
 
                 var json = await response.Content.ReadAsStringAsync(ct);
-                var items = JsonSerializer.Deserialize<List<LrcLibDto>>(json, new JsonSerializerOptions
-                {
-                    PropertyNameCaseInsensitive = true
-                });
+                var items = JsonSerializer.Deserialize<List<LrcLibDto>>(json, _readCaseInsensitiveOptions);
 
                 if (items == null)
                 {

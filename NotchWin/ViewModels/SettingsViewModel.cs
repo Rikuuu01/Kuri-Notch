@@ -170,6 +170,8 @@ namespace NotchWin.ViewModels
             "clipboard" => (L10n["Settings.ModuleClipboard"], L10n["Settings.ModuleClipboardDesc"], "📋"),
             "timer" => (L10n["Settings.ModuleTimer"], L10n["Settings.ModuleTimerDesc"], "⏱️"),
             "shelf" => (L10n["Settings.ModuleShelf"], L10n["Settings.ModuleShelfDesc"], "📁"),
+            "screentime" => (L10n["Settings.ModuleScreenTime"], L10n["Settings.ModuleScreenTimeDesc"], "📊"),
+            "translate" => (L10n["Settings.ModuleTranslate"], L10n["Settings.ModuleTranslateDesc"], "🌐"),
             _ => (id, string.Empty, "📦")
         };
 
@@ -305,6 +307,9 @@ namespace NotchWin.ViewModels
         private bool _isWindowsNotificationSyncEnabled = true;
 
         [ObservableProperty]
+        private bool _isDoNotDisturbEnabled = false;
+
+        [ObservableProperty]
         [NotifyPropertyChangedFor(nameof(NotificationDurationDisplay))]
         private int _notificationDurationSeconds = 3;
 
@@ -324,6 +329,21 @@ namespace NotchWin.ViewModels
 
         [ObservableProperty]
         private int _screenTimeIdleSeconds = 120;
+
+        [ObservableProperty]
+        private string _translateAiProvider = "Gemini";
+
+        [ObservableProperty]
+        private string _translateAiApiKey = string.Empty;
+
+        [ObservableProperty]
+        private string _translateAiModel = "gemini-2.5-flash";
+
+        public System.Collections.ObjectModel.ObservableCollection<string> AvailableAiProviders { get; } = new()
+        {
+            "Gemini",
+            "OpenAI"
+        };
 
         [ObservableProperty]
         private bool _isNotchTimerGlowEnabled = true;
@@ -739,12 +759,16 @@ namespace NotchWin.ViewModels
 
                 IsDownloadMonitorEnabled = settings.IsDownloadMonitorEnabled;
                 IsWindowsNotificationSyncEnabled = settings.IsWindowsNotificationSyncEnabled;
+                IsDoNotDisturbEnabled = settings.IsDoNotDisturbEnabled;
                 NotificationDurationSeconds = Math.Clamp(settings.NotificationDurationSeconds, 2, 10);
 
                 ShelfRemoveAfterDrag = settings.ShelfRemoveAfterDrag;
                 IsPhoneShareEnabled = settings.IsPhoneShareEnabled;
                 IsScreenTimeEnabled = settings.IsScreenTimeEnabled;
                 ScreenTimeIdleSeconds = settings.ScreenTimeIdleSeconds > 0 ? settings.ScreenTimeIdleSeconds : 120;
+                TranslateAiProvider = string.IsNullOrWhiteSpace(settings.TranslateAiProvider) ? "Gemini" : settings.TranslateAiProvider;
+                TranslateAiApiKey = settings.TranslateAiApiKey ?? string.Empty;
+                TranslateAiModel = string.IsNullOrWhiteSpace(settings.TranslateAiModel) ? "gemini-2.5-flash" : settings.TranslateAiModel;
                 IsNotchTimerGlowEnabled = settings.IsNotchTimerGlowEnabled;
                 IsNotchAlertGlowEnabled = settings.IsNotchAlertGlowEnabled;
                 PhoneFolder = settings.PhoneFolder ?? string.Empty;
@@ -957,12 +981,28 @@ namespace NotchWin.ViewModels
         partial void OnIsDownloadMonitorEnabledChanged(bool value) => AutoSave();
 
         partial void OnIsWindowsNotificationSyncEnabledChanged(bool value) => AutoSave();
+        partial void OnIsDoNotDisturbEnabledChanged(bool value) => AutoSave();
 
         partial void OnShelfRemoveAfterDragChanged(bool value) => AutoSave();
 
         partial void OnIsPhoneShareEnabledChanged(bool value) => AutoSave();
         partial void OnIsScreenTimeEnabledChanged(bool value) => AutoSave();
         partial void OnScreenTimeIdleSecondsChanged(int value) => AutoSave();
+        partial void OnTranslateAiProviderChanged(string value)
+        {
+            if (_isInitializing) return;
+            if (string.Equals(value, "OpenAI", StringComparison.OrdinalIgnoreCase) && TranslateAiModel.StartsWith("gemini", StringComparison.OrdinalIgnoreCase))
+            {
+                TranslateAiModel = "gpt-4o-mini";
+            }
+            else if (string.Equals(value, "Gemini", StringComparison.OrdinalIgnoreCase) && TranslateAiModel.StartsWith("gpt", StringComparison.OrdinalIgnoreCase))
+            {
+                TranslateAiModel = "gemini-2.5-flash";
+            }
+            AutoSave();
+        }
+        partial void OnTranslateAiApiKeyChanged(string value) => AutoSave();
+        partial void OnTranslateAiModelChanged(string value) => AutoSave();
 
         partial void OnIsNotchTimerGlowEnabledChanged(bool value) => AutoSave();
 
@@ -1390,12 +1430,16 @@ namespace NotchWin.ViewModels
 
                 IsDownloadMonitorEnabled = defaults.IsDownloadMonitorEnabled;
                 IsWindowsNotificationSyncEnabled = defaults.IsWindowsNotificationSyncEnabled;
+                IsDoNotDisturbEnabled = defaults.IsDoNotDisturbEnabled;
                 NotificationDurationSeconds = defaults.NotificationDurationSeconds;
 
                 ShelfRemoveAfterDrag = defaults.ShelfRemoveAfterDrag;
                 IsPhoneShareEnabled = defaults.IsPhoneShareEnabled;
                 IsScreenTimeEnabled = defaults.IsScreenTimeEnabled;
                 ScreenTimeIdleSeconds = defaults.ScreenTimeIdleSeconds;
+                TranslateAiProvider = defaults.TranslateAiProvider;
+                TranslateAiApiKey = defaults.TranslateAiApiKey;
+                TranslateAiModel = defaults.TranslateAiModel;
                 IsNotchTimerGlowEnabled = defaults.IsNotchTimerGlowEnabled;
                 IsNotchAlertGlowEnabled = defaults.IsNotchAlertGlowEnabled;
                 PhoneFolder = defaults.PhoneFolder;
@@ -1756,6 +1800,7 @@ namespace NotchWin.ViewModels
 
                     IsDownloadMonitorEnabled = IsDownloadMonitorEnabled,
                     IsWindowsNotificationSyncEnabled = IsWindowsNotificationSyncEnabled,
+                    IsDoNotDisturbEnabled = IsDoNotDisturbEnabled,
                     NotificationDurationSeconds = NotificationDurationSeconds,
 
                     IsAlbumArtAccentEnabled = IsAlbumArtAccentEnabled,
@@ -1836,6 +1881,12 @@ namespace NotchWin.ViewModels
                     IsPhoneShareEnabled = IsPhoneShareEnabled,
                     IsScreenTimeEnabled = IsScreenTimeEnabled,
                     ScreenTimeIdleSeconds = ScreenTimeIdleSeconds,
+                    TranslateAiProvider = TranslateAiProvider,
+                    TranslateAiApiKey = TranslateAiApiKey?.Trim() ?? string.Empty,
+                    TranslateAiModel = string.IsNullOrWhiteSpace(TranslateAiModel) ? "gemini-2.5-flash" : TranslateAiModel.Trim(),
+                    TranslateSourceLang = _settingsService.CurrentSettings.TranslateSourceLang,
+                    TranslateTargetLang = _settingsService.CurrentSettings.TranslateTargetLang,
+                    TranslateTone = _settingsService.CurrentSettings.TranslateTone,
                     IsNotchTimerGlowEnabled = IsNotchTimerGlowEnabled,
                     IsNotchAlertGlowEnabled = IsNotchAlertGlowEnabled,
                     PhoneFolder = PhoneFolder,
@@ -1908,9 +1959,9 @@ namespace NotchWin.ViewModels
             var testResult = new Models.UpdateCheckResult
             {
                 IsUpdateAvailable = true,
-                CurrentVersion = new Version(1, 2, 0),
-                LatestVersion = new Version(1, 3, 0),
-                Title = "Kuri 1.3.0 - Update Test",
+                CurrentVersion = _updateService.CurrentVersion,
+                LatestVersion = new Version(1, 6, 0),
+                Title = "Kuri 1.6.0 - Update Test",
                 ReleaseDate = DateTime.Now.ToString("yyyy-MM-dd"),
                 Changelog = "- Pengujian Fitur: Notifikasi Konfirmasi di Notch [Ignore] & [Update]\n- Pengujian Fitur: Unduhan OTA dengan progress bar real-time\n- Pengujian Fitur: Penampil Catatan Rilis di Pengaturan",
                 DownloadUrl = "test://simulate"

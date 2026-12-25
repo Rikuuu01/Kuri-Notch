@@ -754,6 +754,7 @@ namespace NotchWin.Controls
             foreach (var k in keys)
                 anim.KeyFrames.Add(new EasingDoubleKeyFrame(k.V, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(k.T)), Fn(k.E)));
 
+            Timeline.SetDesiredFrameRate(anim, 24);
             target.BeginAnimation(prop, anim);
             _active.Add((target, prop));
         }

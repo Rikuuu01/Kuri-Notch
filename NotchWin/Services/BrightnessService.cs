@@ -54,7 +54,8 @@ namespace NotchWin.Services
                 if (_isSupported)
                 {
                     StartEventWatcher();
-                    _pollingTimer = new System.Threading.Timer(CheckBrightnessPoll, null, TimeSpan.FromSeconds(2), TimeSpan.FromMilliseconds(800));
+                    // Lightweight 120s fallback poll; WmiMonitorBrightnessEvent handles real-time changes
+                    _pollingTimer = new System.Threading.Timer(CheckBrightnessPoll, null, TimeSpan.FromSeconds(120), TimeSpan.FromSeconds(120));
                 }
 
                 _isInitialized = true;

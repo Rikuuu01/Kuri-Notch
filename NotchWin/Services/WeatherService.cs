@@ -15,7 +15,7 @@ namespace NotchWin.Services
 {
     public class WeatherService : IWeatherService, IDisposable
     {
-        private static readonly HttpClient _httpClient = new() { Timeout = TimeSpan.FromSeconds(8) };
+        private static readonly HttpClient _httpClient = new(SharedHttpClient.Handler, disposeHandler: false) { Timeout = TimeSpan.FromSeconds(8) };
         private static readonly string CacheDirectory = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
             "NotchWin"

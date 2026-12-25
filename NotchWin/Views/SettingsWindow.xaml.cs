@@ -11,21 +11,25 @@ namespace NotchWin.Views
     public partial class SettingsWindow : Window
     {
         private int _lastCategoryIndex = 0;
+        private readonly SettingsViewModel _viewModel;
+        private readonly PropertyChangedEventHandler _viewModelPropertyChanged;
 
         public SettingsWindow(SettingsViewModel viewModel)
         {
             InitializeComponent();
+            _viewModel = viewModel;
             DataContext = viewModel;
 
             _lastCategoryIndex = viewModel.SelectedCategoryIndex;
 
-            viewModel.PropertyChanged += (s, e) =>
+            _viewModelPropertyChanged = (s, e) =>
             {
                 if (e.PropertyName == nameof(SettingsViewModel.SelectedCategoryIndex))
                 {
                     Dispatcher.Invoke(() => AnimateCategorySwitch(viewModel.SelectedCategoryIndex));
                 }
             };
+            viewModel.PropertyChanged += _viewModelPropertyChanged;
         }
 
         private void AnimateCategorySwitch(int newIndex)
@@ -72,15 +76,14 @@ namespace NotchWin.Views
 
         private void CloseButton_Click(object sender, RoutedEventArgs e)
         {
-            Hide();
+            Close();
         }
 
-        protected override void OnClosing(CancelEventArgs e)
+        protected override void OnClosed(EventArgs e)
         {
-            // Instead of closing and disposing, cancel close and hide the window
-            // so that it can be quickly toggled from the tray context menu
-            e.Cancel = true;
-            Hide();
+            _viewModel.PropertyChanged -= _viewModelPropertyChanged;
+            DataContext = null;
+            base.OnClosed(e);
         }
 
         protected override void OnKeyDown(KeyEventArgs e)
@@ -88,7 +91,7 @@ namespace NotchWin.Views
             base.OnKeyDown(e);
             if (e.Key == Key.Escape)
             {
-                Hide();
+                Close();
             }
         }
     }

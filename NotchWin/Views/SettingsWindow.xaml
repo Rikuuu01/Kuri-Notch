@@ -978,6 +978,16 @@
                                         </StackPanel>
                                     </CheckBox>
 
+                                    <!-- Do Not Disturb (DND) Toggle -->
+                                    <CheckBox Style="{StaticResource FluentToggleSwitch}"
+                                              IsChecked="{Binding IsDoNotDisturbEnabled, Mode=TwoWay}"
+                                              Margin="0,0,0,12">
+                                        <StackPanel>
+                                            <TextBlock Text="{Binding L10n[Settings.DndTitle]}" FontWeight="SemiBold" Foreground="#F4F4F5" />
+                                            <TextBlock Text="{Binding L10n[Settings.DndDesc]}" FontSize="12" Foreground="#A1A1AA" Margin="0,2,0,0" />
+                                        </StackPanel>
+                                    </CheckBox>
+
                                     <!-- Notification Duration Slider -->
                                     <Grid Margin="0,0,0,10">
                                         <Grid.ColumnDefinitions>
@@ -1683,6 +1693,27 @@
                                         <TextBlock Text="{Binding L10n[Shelf.ClearButton]}" FontSize="11" FontWeight="SemiBold" Foreground="#F87171" />
                                     </Button>
                                 </DockPanel>
+                            </Border>
+
+                            <!-- Pemisah Bagian AI Translate -->
+                            <Border Height="1" Background="#27272A" Margin="0,18,0,16" />
+
+                            <StackPanel Margin="4,0,0,10">
+                                <TextBlock Text="{Binding L10n[Translate.AiTitle]}" FontSize="12" FontWeight="Bold" Foreground="#A1A1AA" />
+                                <TextBlock Text="{Binding L10n[Translate.AiDesc]}" FontSize="11" Foreground="#71717A" Margin="0,2,0,0" TextWrapping="Wrap" MaxWidth="440" />
+                            </StackPanel>
+
+                            <Border Background="#18181B" BorderBrush="#27272A" BorderThickness="1" CornerRadius="10" Padding="14,12" Margin="0,0,0,10">
+                                <StackPanel>
+                                    <DockPanel LastChildFill="False" Margin="0,0,0,10">
+                                        <TextBlock DockPanel.Dock="Left" Text="{Binding L10n[Translate.AiProvider]}" FontSize="13" FontWeight="SemiBold" Foreground="#F4F4F5" VerticalAlignment="Center" />
+                                        <ComboBox DockPanel.Dock="Right" Width="150" ItemsSource="{Binding AvailableAiProviders}" SelectedItem="{Binding TranslateAiProvider, Mode=TwoWay}" Style="{StaticResource ModernComboBox}" />
+                                    </DockPanel>
+                                    <TextBlock Text="{Binding L10n[Translate.AiApiKey]}" FontSize="12" FontWeight="SemiBold" Foreground="#A1A1AA" Margin="0,0,0,4" />
+                                    <TextBox Text="{Binding TranslateAiApiKey, UpdateSourceTrigger=PropertyChanged}" Background="#20202A" Foreground="#F4F4F5" BorderBrush="#3F3F46" BorderThickness="1" Padding="8,6" FontSize="12" Margin="0,0,0,10" />
+                                    <TextBlock Text="{Binding L10n[Translate.AiModel]}" FontSize="12" FontWeight="SemiBold" Foreground="#A1A1AA" Margin="0,0,0,4" />
+                                    <TextBox Text="{Binding TranslateAiModel, UpdateSourceTrigger=PropertyChanged}" Background="#20202A" Foreground="#F4F4F5" BorderBrush="#3F3F46" BorderThickness="1" Padding="8,6" FontSize="12" />
+                                </StackPanel>
                             </Border>
                         </StackPanel>
 

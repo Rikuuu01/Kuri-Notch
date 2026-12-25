@@ -13,7 +13,7 @@ namespace NotchWin.Services
 {
     public class LrcRedLyricsService : ILrcRedLyricsService
     {
-        private static readonly HttpClient _httpClient = new HttpClient
+        private static readonly HttpClient _httpClient = new HttpClient(SharedHttpClient.Handler, disposeHandler: false)
         {
             Timeout = TimeSpan.FromSeconds(4)
         };

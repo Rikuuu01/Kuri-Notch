@@ -14,55 +14,77 @@ namespace NotchWin.Services
         private SoundPlayer? _waterPlayer;
         private SoundPlayer? _prayerPlayer;
         private SoundPlayer? _startupPlayer;
+        private MemoryStream? _timerStream;
+        private MemoryStream? _waterStream;
+        private MemoryStream? _prayerStream;
+        private readonly object _soundLock = new();
         private int _prayerCallDurationMs = 21722;
 
         public int PrayerCallDurationMs => _prayerCallDurationMs;
 
         public SoundNotificationService()
         {
-            try
+            // Lazy-init all WAV streams & adhan_takbir.wav on first playback to avoid eager startup heap (~4-5 MB)
+        }
+
+        private SoundPlayer? EnsureTimerPlayer()
+        {
+            lock (_soundLock)
             {
-                var timerWav = GenerateTimerAlarmWav();
-                _timerPlayer = new SoundPlayer(new MemoryStream(timerWav));
-                _timerPlayer.LoadAsync();
-
-                var waterWav = GenerateWaterReminderWav();
-                _waterPlayer = new SoundPlayer(new MemoryStream(waterWav));
-                _waterPlayer.LoadAsync();
-
-                var startupWav = GenerateStartupChimeWav();
-                _startupPlayer = new SoundPlayer(new MemoryStream(startupWav));
-                _startupPlayer.LoadAsync();
-
-                InitPrayerPlayer();
+                if (_timerPlayer == null)
+                {
+                    var timerWav = GenerateTimerAlarmWav();
+                    _timerStream = new MemoryStream(timerWav);
+                    _timerPlayer = new SoundPlayer(_timerStream);
+                    _timerPlayer.Load();
+                }
+                return _timerPlayer;
             }
-            catch (Exception ex)
+        }
+
+        private SoundPlayer? EnsureWaterPlayer()
+        {
+            lock (_soundLock)
             {
-                Log.Warning(ex, "Failed to initialize SoundNotificationService audio streams");
+                if (_waterPlayer == null)
+                {
+                    var waterWav = GenerateWaterReminderWav();
+                    _waterStream = new MemoryStream(waterWav);
+                    _waterPlayer = new SoundPlayer(_waterStream);
+                    _waterPlayer.Load();
+                }
+                return _waterPlayer;
             }
         }
 
         private void InitPrayerPlayer()
         {
-            try
+            lock (_soundLock)
             {
-                string? adhanPath = GetAdhanSoundPath();
-                if (!string.IsNullOrEmpty(adhanPath) && File.Exists(adhanPath))
+                try
                 {
-                    _prayerPlayer?.Dispose();
-                    _prayerPlayer = new SoundPlayer(adhanPath);
-                    _prayerPlayer.LoadAsync();
-                    return;
-                }
+                    string? adhanPath = GetAdhanSoundPath();
+                    if (!string.IsNullOrEmpty(adhanPath) && File.Exists(adhanPath))
+                    {
+                        _prayerPlayer?.Dispose();
+                        _prayerStream?.Dispose();
+                        _prayerStream = null;
+                        _prayerPlayer = new SoundPlayer(adhanPath);
+                        _prayerPlayer.Load();
+                        return;
+                    }
 
-                var prayerWav = GeneratePrayerCallWav();
-                _prayerPlayer?.Dispose();
-                _prayerPlayer = new SoundPlayer(new MemoryStream(prayerWav));
-                _prayerPlayer.LoadAsync();
-            }
-            catch (Exception ex)
-            {
-                Log.Warning(ex, "Failed to initialize prayer sound player");
+                    var prayerWav = GeneratePrayerCallWav();
+                    _prayerPlayer?.Dispose();
+                    _prayerStream?.Dispose();
+                    _prayerStream = new MemoryStream(prayerWav);
+                    _prayerPlayer = new SoundPlayer(_prayerStream);
+                    _prayerPlayer.Load();
+                }
+                catch (Exception ex)
+                {
+                    Log.Warning(ex, "Failed to initialize prayer sound player");
+                }
             }
         }
 
@@ -88,7 +110,7 @@ namespace NotchWin.Services
         {
             try
             {
-                _timerPlayer?.Play();
+                EnsureTimerPlayer()?.Play();
             }
             catch (Exception ex)
             {
@@ -101,7 +123,7 @@ namespace NotchWin.Services
         {
             try
             {
-                _waterPlayer?.Play();
+                EnsureWaterPlayer()?.Play();
             }
             catch (Exception ex)
             {
@@ -143,7 +165,27 @@ namespace NotchWin.Services
         {
             try
             {
-                _startupPlayer?.Play();
+                var startupWav = GenerateStartupChimeWav();
+                var ms = new MemoryStream(startupWav);
+                var player = new SoundPlayer(ms);
+                player.Load();
+                _startupPlayer?.Dispose();
+                _startupPlayer = player;
+                player.Play();
+
+                // Reclaim one-shot startup chime player/buffer after playback
+                _ = System.Threading.Tasks.Task.Delay(3500).ContinueWith(_ =>
+                {
+                    lock (_soundLock)
+                    {
+                        if (ReferenceEquals(_startupPlayer, player))
+                        {
+                            _startupPlayer = null;
+                        }
+                    }
+                    try { player.Dispose(); } catch { }
+                    try { ms.Dispose(); } catch { }
+                });
             }
             catch (Exception ex)
             {
@@ -383,8 +425,11 @@ namespace NotchWin.Services
         public void Dispose()
         {
             _timerPlayer?.Dispose();
+            _timerStream?.Dispose();
             _waterPlayer?.Dispose();
+            _waterStream?.Dispose();
             _prayerPlayer?.Dispose();
+            _prayerStream?.Dispose();
             _startupPlayer?.Dispose();
         }
     }

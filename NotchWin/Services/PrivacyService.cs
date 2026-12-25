@@ -4,6 +4,7 @@ using System.Windows.Threading;
 using Microsoft.Win32;
 using NAudio.CoreAudioApi;
 using NAudio.CoreAudioApi.Interfaces;
+using NotchWin.Interop;
 using Serilog;
 
 namespace NotchWin.Services
@@ -78,7 +79,7 @@ namespace NotchWin.Services
         {
             _pollTimer = new DispatcherTimer
             {
-                Interval = TimeSpan.FromMilliseconds(4000)
+                Interval = TimeSpan.FromMilliseconds(8000)
             };
             _pollTimer.Tick += OnPollTick;
 
@@ -227,6 +228,13 @@ namespace NotchWin.Services
                     Log.Information("Privacy State Changed: CameraInUse={Cam}, MicInUse={Mic}", cam, mic);
                     PrivacyStateChanged?.Invoke(this, EventArgs.Empty);
                 }
+
+                // Poll sedikit lebih cepat saat mic sedang aktif agar indikator segera padam saat selesai
+                var desiredInterval = TimeSpan.FromMilliseconds(mic ? 5000 : 8000);
+                if (_pollTimer.Interval != desiredInterval)
+                {
+                    _pollTimer.Interval = desiredInterval;
+                }
             }
             catch (Exception ex)
             {
@@ -236,6 +244,26 @@ namespace NotchWin.Services
             {
                 _isChecking = false;
             }
+        }
+
+        private static bool IsProcessAlive(uint pid)
+        {
+            if (pid == 0) return false;
+            IntPtr hProc = NativeMethods.OpenProcess(NativeMethods.PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+            if (hProc != IntPtr.Zero)
+            {
+                try
+                {
+                    return !NativeMethods.GetExitCodeProcess(hProc, out uint exitCode) || exitCode == NativeMethods.STILL_ACTIVE;
+                }
+                finally
+                {
+                    NativeMethods.CloseHandle(hProc);
+                }
+            }
+
+            // ERROR_ACCESS_DENIED (5) indicates a protected/elevated live process
+            return Marshal.GetLastWin32Error() == 5;
         }
 
         private bool CheckMicrophoneCapture()
@@ -265,24 +293,9 @@ namespace NotchWin.Services
 
                                     if (s.State == AudioSessionState.AudioSessionStateActive)
                                     {
-                                        int pid = (int)s.GetProcessID;
-                                        try
+                                        uint pid = s.GetProcessID;
+                                        if (IsProcessAlive(pid))
                                         {
-                                            using var p = System.Diagnostics.Process.GetProcessById(pid);
-                                            if (!p.HasExited)
-                                            {
-                                                Log.Debug("Active microphone capture session detected: Process={Name} (PID={Pid}) on {Device}", p.ProcessName, pid, dev.FriendlyName);
-                                                isCapturing = true;
-                                                break;
-                                            }
-                                        }
-                                        catch (ArgumentException)
-                                        {
-                                            // Process already exited, ignore stale session
-                                        }
-                                        catch
-                                        {
-                                            // Elevated or inaccessible process, but valid non-zero PID and active session
                                             isCapturing = true;
                                             break;
                                         }

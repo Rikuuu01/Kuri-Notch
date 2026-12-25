@@ -40,8 +40,8 @@ namespace NotchWin
                     Path.Combine(LogDirectory, isAutostartHelper ? "autostart-task-.log" : "notchwin-.log"),
                     rollingInterval: RollingInterval.Day,
                     outputTemplate: "[{Timestamp:HH:mm:ss.fff} {Level:u3}] {Message:lj}{NewLine}{Exception}",
-                    buffered: false,
-                    flushToDiskInterval: TimeSpan.FromSeconds(2),
+                    buffered: true,
+                    flushToDiskInterval: TimeSpan.FromSeconds(5),
                     fileSizeLimitBytes: 20 * 1024 * 1024,
                     rollOnFileSizeLimit: true,
                     retainedFileCountLimit: 7

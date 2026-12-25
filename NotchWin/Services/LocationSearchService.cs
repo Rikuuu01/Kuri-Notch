@@ -11,7 +11,7 @@ namespace NotchWin.Services
 {
     public class LocationSearchService : ILocationSearchService
     {
-        private static readonly HttpClient _httpClient = new() { Timeout = TimeSpan.FromSeconds(5) };
+        private static readonly HttpClient _httpClient = new(SharedHttpClient.Handler, disposeHandler: false) { Timeout = TimeSpan.FromSeconds(5) };
 
         private static readonly List<SearchResultLocation> _offlineCities = new()
         {

@@ -90,8 +90,8 @@ namespace NotchWin.Services
         public void StartMonitoring()
         {
             _tickerTimer?.Dispose();
-            // Ticker every 10 seconds to update remaining time countdown and detect prayer arrival
-            _tickerTimer = new Timer(_ => Recalculate(), null, TimeSpan.Zero, TimeSpan.FromSeconds(10));
+            // Adaptive tick: 45s saat jauh dari jadwal sholat, 10s saat sisa waktu <= 90 detik
+            _tickerTimer = new Timer(_ => Recalculate(), null, 0, Timeout.Infinite);
         }
 
         public void StopMonitoring()
@@ -118,10 +118,16 @@ namespace NotchWin.Services
                         PrayerTimeReached?.Invoke(this, $"Waktu sholat {schedule.NextPrayerName} telah tiba ({schedule.NextPrayerTime:hh\\:mm})");
                     }
                 }
+
+                int nextDelayMs = (schedule.RemainingToNext.TotalSeconds > 0 && schedule.RemainingToNext.TotalSeconds <= 90)
+                    ? 10000
+                    : 45000;
+                try { _tickerTimer?.Change(nextDelayMs, Timeout.Infinite); } catch (ObjectDisposedException) { }
             }
             catch (Exception ex)
             {
                 Log.Warning(ex, "Failed to recalculate prayer times");
+                try { _tickerTimer?.Change(45000, Timeout.Infinite); } catch (ObjectDisposedException) { }
             }
         }
 

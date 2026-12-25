@@ -17,6 +17,7 @@ namespace NotchWin.Services
     {
         private const int MaxHistoryItems = 50;
         private readonly string _storagePath;
+        private readonly string _imageCacheDir;
         private readonly List<ClipboardItem> _history = new();
         private IntPtr _hwnd = IntPtr.Zero;
         private string _lastCapturedText = string.Empty;
@@ -47,6 +48,8 @@ namespace NotchWin.Services
             var dir = Path.Combine(appData, "NotchWin");
             Directory.CreateDirectory(dir);
             _storagePath = Path.Combine(dir, "clipboard_history.json");
+            _imageCacheDir = Path.Combine(dir, "clipboard_images");
+            Directory.CreateDirectory(_imageCacheDir);
 
             _debounceTimer = new DispatcherTimer
             {
@@ -149,11 +152,11 @@ namespace NotchWin.Services
                                 ContentType = "Image",
                                 TextContent = "[Screenshot / Gambar]",
                                 PreviewText = $"{w} \u00d7 {h} px",
-                                ImageData = pngBytes,
                                 ImageWidth = w,
                                 ImageHeight = h,
                                 CopiedAt = DateTime.Now
                             };
+                            PersistImageBlobToDisk(item, pngBytes);
 
                             AddItem(item);
                         }
@@ -192,6 +195,7 @@ namespace NotchWin.Services
                         var toRemove = unpinned.Last();
                         _history.Remove(toRemove);
                         unpinned.Remove(toRemove);
+                        DeleteImageFile(toRemove);
                     }
                 }
             }
@@ -210,9 +214,22 @@ namespace NotchWin.Services
             {
                 try
                 {
-                    if (item.IsImage && item.Thumbnail != null)
+                    if (item.IsImage)
                     {
-                        Clipboard.SetImage(item.Thumbnail);
+                        if (!string.IsNullOrEmpty(item.ImageFilePath) && File.Exists(item.ImageFilePath))
+                        {
+                            var bmp = new BitmapImage();
+                            bmp.BeginInit();
+                            bmp.CacheOption = BitmapCacheOption.OnLoad;
+                            bmp.UriSource = new Uri(item.ImageFilePath, UriKind.Absolute);
+                            bmp.EndInit();
+                            bmp.Freeze();
+                            Clipboard.SetImage(bmp);
+                        }
+                        else if (item.Thumbnail != null)
+                        {
+                            Clipboard.SetImage(item.Thumbnail);
+                        }
                     }
                     else if (!string.IsNullOrEmpty(item.TextContent))
                     {
@@ -230,6 +247,8 @@ namespace NotchWin.Services
         {
             lock (_history)
             {
+                var matches = _history.Where(x => x.Id == id).ToList();
+                foreach (var m in matches) DeleteImageFile(m);
                 _history.RemoveAll(x => x.Id == id);
             }
             SaveHistory();
@@ -254,6 +273,7 @@ namespace NotchWin.Services
         {
             lock (_history)
             {
+                foreach (var item in _history.Where(x => !x.IsPinned)) DeleteImageFile(item);
                 _history.RemoveAll(x => !x.IsPinned);
             }
             SaveHistory();
@@ -264,6 +284,7 @@ namespace NotchWin.Services
         {
             lock (_history)
             {
+                foreach (var item in _history.Where(x => !x.IsPinned && x.IsImage)) DeleteImageFile(item);
                 _history.RemoveAll(x => !x.IsPinned && x.IsImage);
             }
             SaveHistory();
@@ -303,6 +324,33 @@ namespace NotchWin.Services
             }
         }
 
+        private void PersistImageBlobToDisk(ClipboardItem item, byte[] pngBytes)
+        {
+            try
+            {
+                string path = Path.Combine(_imageCacheDir, $"{item.Id}.png");
+                File.WriteAllBytes(path, pngBytes);
+                item.ImageFilePath = path;
+                item.ImageData = null;
+            }
+            catch
+            {
+                item.ImageData = pngBytes;
+            }
+        }
+
+        private static void DeleteImageFile(ClipboardItem item)
+        {
+            try
+            {
+                if (!string.IsNullOrEmpty(item.ImageFilePath) && File.Exists(item.ImageFilePath))
+                {
+                    File.Delete(item.ImageFilePath);
+                }
+            }
+            catch { }
+        }
+
         private void LoadHistory()
         {
             try
@@ -313,10 +361,25 @@ namespace NotchWin.Services
                     var items = JsonSerializer.Deserialize<List<ClipboardItem>>(json);
                     if (items != null)
                     {
+                        bool migratedInlineImages = false;
+                        foreach (var item in items)
+                        {
+                            if (item.ImageData != null && item.ImageData.Length > 0 && string.IsNullOrEmpty(item.ImageFilePath))
+                            {
+                                PersistImageBlobToDisk(item, item.ImageData);
+                                migratedInlineImages = true;
+                            }
+                        }
+
                         lock (_history)
                         {
                             _history.Clear();
                             _history.AddRange(items);
+                        }
+
+                        if (migratedInlineImages)
+                        {
+                            SaveHistory();
                         }
                     }
                 }
@@ -327,6 +390,8 @@ namespace NotchWin.Services
             }
         }
 
+        private static readonly JsonSerializerOptions _saveJsonOptions = new() { WriteIndented = false };
+
         private void SaveHistory()
         {
             try
@@ -334,11 +399,10 @@ namespace NotchWin.Services
                 List<ClipboardItem> copy;
                 lock (_history)
                 {
-                    // To save disk, do not serialize huge unpinned image arrays beyond 15 items
                     copy = _history.Take(MaxHistoryItems).ToList();
                 }
 
-                string json = JsonSerializer.Serialize(copy, new JsonSerializerOptions { WriteIndented = false });
+                string json = JsonSerializer.Serialize(copy, _saveJsonOptions);
                 File.WriteAllText(_storagePath, json);
             }
             catch (Exception ex)

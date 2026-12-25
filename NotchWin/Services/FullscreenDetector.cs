@@ -19,7 +19,7 @@ namespace NotchWin.Services
         {
             _pollTimer = new DispatcherTimer
             {
-                Interval = TimeSpan.FromMilliseconds(2500)
+                Interval = TimeSpan.FromMilliseconds(7500)
             };
             _pollTimer.Tick += OnPollTick;
         }
@@ -44,6 +44,12 @@ namespace NotchWin.Services
                 _pollTimer.Stop();
                 Log.Debug("FullscreenDetector stopped.");
             }
+        }
+
+        public void RefreshNow()
+        {
+            if (_isDisposed || !_pollTimer.IsEnabled) return;
+            OnPollTick(null, EventArgs.Empty);
         }
 
         private void OnPollTick(object? sender, EventArgs e)

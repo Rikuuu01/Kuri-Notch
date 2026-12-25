@@ -153,8 +153,8 @@ namespace NotchWin.Services
 
                 UpdateDefaultDevice();
 
-                // Periodic lightweight poll to detect bluetooth connect/disconnect if OS notification is delayed
-                _btPollTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(8.0) };
+                // Periodic fallback poll to detect bluetooth connect/disconnect if OS notification is delayed
+                _btPollTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(45.0) };
                 _btPollTimer.Tick += async (s, e) =>
                 {
                     RefreshBluetoothRadioState();

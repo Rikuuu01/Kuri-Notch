@@ -933,6 +933,9 @@ namespace NotchWin.ViewModels
 
         private string _activeLyricText = string.Empty;
 
+        [ObservableProperty]
+        private string _activeBackgroundLyricText = string.Empty;
+
 
 
 
@@ -961,6 +964,9 @@ namespace NotchWin.ViewModels
 
         [ObservableProperty]
         private double _activeLyricProgress;
+
+        [ObservableProperty]
+        private double _activeBackgroundLyricProgress;
 
         [ObservableProperty]
         [NotifyPropertyChangedFor(nameof(IsCollapsedKaraokeActive))]
@@ -1569,6 +1575,7 @@ namespace NotchWin.ViewModels
 
 
                     ActiveLyricText = string.Empty;
+                    ActiveBackgroundLyricText = string.Empty;
 
 
 
@@ -1864,6 +1871,8 @@ namespace NotchWin.ViewModels
 
 
 
+        public Func<bool>? ShouldRenderHighFrequency { get; set; }
+
         private void OnTimelineTimerTick(object? sender, EventArgs e)
 
 
@@ -1872,12 +1881,21 @@ namespace NotchWin.ViewModels
 
 
 
-            // Smooth 30 FPS (33ms) timer when karaoke is active; 66ms/100ms for collapsed or non-karaoke playback
-            double targetIntervalMs = PetCompanionService.Instance.IsNotchExpanded ? 66.0 : 100.0;
-            bool isKaraokeActivelyRendering = LyricsKaraokeEnabled && HasLyrics && IsPlaying && !IsCurrentLyricsUntimed;
-            if (isKaraokeActivelyRendering)
+            // Smooth 30 FPS (33ms) hanya saat karaoke terlihat & diputar; hemat CPU/GPU saat tersembunyi atau tab lain
+            bool highFreqVisible = ShouldRenderHighFrequency == null || ShouldRenderHighFrequency();
+            double targetIntervalMs;
+            if (!highFreqVisible)
             {
-                targetIntervalMs = 33.0;
+                targetIntervalMs = 350.0;
+            }
+            else
+            {
+                bool isKaraokeActivelyRendering = LyricsKaraokeEnabled && HasLyrics && IsPlaying && !IsCurrentLyricsUntimed &&
+                    ((!PetCompanionService.Instance.IsNotchExpanded && IsCollapsedLyricsActive) ||
+                     (PetCompanionService.Instance.IsNotchExpanded && IsLyricsExpanded));
+                targetIntervalMs = isKaraokeActivelyRendering
+                    ? 33.0
+                    : (PetCompanionService.Instance.IsNotchExpanded ? 100.0 : 140.0);
             }
             if (Math.Abs(_timelineTimer.Interval.TotalMilliseconds - targetIntervalMs) > 1.0)
             {
@@ -2196,6 +2214,7 @@ namespace NotchWin.ViewModels
                 LyricsSourceInfo = string.Empty;
                 PreviousLyricText = string.Empty;
                 ActiveLyricText = string.Empty;
+                ActiveBackgroundLyricText = string.Empty;
                 UpcomingLyricText = string.Empty;
                 ActiveLyricProgress = 0;
                 IsCurrentLyricsUntimed = false;
@@ -2280,11 +2299,50 @@ namespace NotchWin.ViewModels
             }
         }
 
+        private static double ComputeSyllableProgress(System.Collections.Generic.List<SyllableItem> syllables, int textLen, TimeSpan effectivePos)
+        {
+            double totalChars = Math.Max(1, textLen);
+            if (effectivePos < syllables[0].StartTime) return 0.0;
+            if (effectivePos >= syllables[^1].EndTime) return 1.0;
+
+            double charPos = 0;
+            bool found = false;
+
+            for (int i = 0; i < syllables.Count; i++)
+            {
+                var s = syllables[i];
+                if (effectivePos >= s.StartTime && effectivePos <= s.EndTime)
+                {
+                    double dur = (s.EndTime - s.StartTime).TotalSeconds;
+                    double sylProgress = dur > 0.001
+                        ? Math.Clamp((effectivePos - s.StartTime).TotalSeconds / dur, 0.0, 1.0)
+                        : 1.0;
+                    charPos = s.CharStartIndex + (sylProgress * s.CharLength);
+                    found = true;
+                    break;
+                }
+                else if (i + 1 < syllables.Count && effectivePos > s.EndTime && effectivePos < syllables[i + 1].StartTime)
+                {
+                    charPos = s.CharStartIndex + s.CharLength;
+                    found = true;
+                    break;
+                }
+            }
+
+            if (!found)
+            {
+                charPos = effectivePos >= syllables[^1].EndTime ? totalChars : 0;
+            }
+
+            return Math.Clamp(charPos / totalChars, 0.0, 1.0);
+        }
+
         private void UpdateKaraokeProgress(int bestIdx, TimeSpan effectivePos)
         {
             if (!HasLyrics || IsCurrentLyricsUntimed || bestIdx < 0 || bestIdx >= LyricsLines.Count)
             {
                 if (ActiveLyricProgress != 0.0) ActiveLyricProgress = 0.0;
+                if (ActiveBackgroundLyricProgress != 0.0) ActiveBackgroundLyricProgress = 0.0;
                 return;
             }
 
@@ -2292,6 +2350,7 @@ namespace NotchWin.ViewModels
             if (line.IsInterlude)
             {
                 if (ActiveLyricProgress != 0.0) ActiveLyricProgress = 0.0;
+                if (ActiveBackgroundLyricProgress != 0.0) ActiveBackgroundLyricProgress = 0.0;
                 return;
             }
 
@@ -2300,51 +2359,7 @@ namespace NotchWin.ViewModels
             // 1. Syllable-synced mode (True Syllable Timing)
             if (IsSyllableSyncEnabled && line.HasSyllables && line.Syllables.Count > 0)
             {
-                var syllables = line.Syllables;
-                double totalChars = Math.Max(1, line.Text?.Length ?? 1);
-
-                if (effectivePos < syllables[0].StartTime)
-                {
-                    progress = 0.0;
-                }
-                else if (effectivePos >= syllables[^1].EndTime)
-                {
-                    progress = 1.0;
-                }
-                else
-                {
-                    double charPos = 0;
-                    bool found = false;
-
-                    for (int i = 0; i < syllables.Count; i++)
-                    {
-                        var s = syllables[i];
-                        if (effectivePos >= s.StartTime && effectivePos <= s.EndTime)
-                        {
-                            double dur = (s.EndTime - s.StartTime).TotalSeconds;
-                            double sylProgress = dur > 0.001
-                                ? Math.Clamp((effectivePos - s.StartTime).TotalSeconds / dur, 0.0, 1.0)
-                                : 1.0;
-                            charPos = s.CharStartIndex + (sylProgress * s.CharLength);
-                            found = true;
-                            break;
-                        }
-                        else if (i + 1 < syllables.Count && effectivePos > s.EndTime && effectivePos < syllables[i + 1].StartTime)
-                        {
-                            // In inter-word pause: freeze at the end of the current syllable
-                            charPos = s.CharStartIndex + s.CharLength;
-                            found = true;
-                            break;
-                        }
-                    }
-
-                    if (!found)
-                    {
-                        charPos = effectivePos >= syllables[^1].EndTime ? totalChars : 0;
-                    }
-
-                    progress = Math.Clamp(charPos / totalChars, 0.0, 1.0);
-                }
+                progress = ComputeSyllableProgress(line.Syllables, line.Text?.Length ?? 1, effectivePos);
             }
             else
             {
@@ -2378,6 +2393,25 @@ namespace NotchWin.ViewModels
             if (Math.Abs(ActiveLyricProgress - progress) > 0.0005 || progress == 0.0 || progress == 1.0)
             {
                 ActiveLyricProgress = progress;
+            }
+
+            double bgProgress = 0.0;
+            if (line.HasBackgroundText)
+            {
+                if (IsSyllableSyncEnabled && line.HasBackgroundSyllables)
+                {
+                    bgProgress = ComputeSyllableProgress(line.BackgroundSyllables, line.BackgroundText.Length, effectivePos);
+                }
+                else
+                {
+                    // Background vocals usually trail slightly behind the lead vocal line
+                    bgProgress = Math.Clamp((progress - 0.25) / 0.75, 0.0, 1.0);
+                }
+            }
+
+            if (Math.Abs(ActiveBackgroundLyricProgress - bgProgress) > 0.0005 || bgProgress == 0.0 || bgProgress == 1.0)
+            {
+                ActiveBackgroundLyricProgress = bgProgress;
             }
         }
 
@@ -2487,6 +2521,7 @@ namespace NotchWin.ViewModels
             CurrentLyricIndex = -1;
             PreviousLyricText = string.Empty;
             ActiveLyricText = string.Empty;
+            ActiveBackgroundLyricText = string.Empty;
             UpcomingLyricText = string.Empty;
             ActiveLyricProgress = 0;
             IsCurrentLyricsUntimed = false;
@@ -2524,14 +2559,100 @@ namespace NotchWin.ViewModels
                         }
                         else
                         {
-                            var vm = new LyricsLineViewModel(current.Time, current.Text)
+                            string mainText = current.Text;
+                            string bgText = current.BackgroundText ?? string.Empty;
+                            var mainSyl = current.Syllables ?? new List<SyllableItem>();
+                            var bgSyl = current.BackgroundSyllables ?? new List<SyllableItem>();
+
+                            // Fallback when provider did not emit explicit x-bg / Background tags (works for both LRC and syllable-synced):
+                            // 1) Standalone parenthesized line "(Don't let go)" right after a lead line (within 4.5s)
+                            // 2) Inline trailing parentheses: "You and I (Don't let go)"
+                            if (string.IsNullOrWhiteSpace(bgText))
+                            {
+                                var standaloneMatch = Regex.Match(mainText, @"^\s*\(([^()]{2,70})\)\s*$");
+                                if (standaloneMatch.Success && LyricsLines.Count > 0)
+                                {
+                                    string candBg = standaloneMatch.Groups[1].Value.Trim();
+                                    bool isMetaTag = Regex.IsMatch(candBg, @"\b(remix|edit|mix|version|instrumental)\b\s*$", RegexOptions.IgnoreCase);
+                                    var prevVm = LyricsLines[^1];
+                                    if (!isMetaTag && !prevVm.IsInterlude && string.IsNullOrWhiteSpace(prevVm.BackgroundText) &&
+                                        (current.Time - prevVm.Time) <= TimeSpan.FromSeconds(4.5))
+                                    {
+                                        prevVm.BackgroundText = candBg;
+                                        if (mainSyl != null && mainSyl.Count > 0)
+                                        {
+                                            var detachedBgSyls = new System.Collections.Generic.List<SyllableItem>(mainSyl.Count);
+                                            foreach (var s in mainSyl)
+                                            {
+                                                detachedBgSyls.Add(new SyllableItem
+                                                {
+                                                    StartTime = s.StartTime,
+                                                    EndTime = s.EndTime,
+                                                    Text = s.Text.Trim('(', ')').Trim(),
+                                                    CharStartIndex = Math.Max(0, s.CharStartIndex - 1),
+                                                    CharLength = s.CharLength
+                                                });
+                                            }
+                                            prevVm.BackgroundSyllables = detachedBgSyls;
+                                        }
+                                        continue;
+                                    }
+                                    mainText = candBg;
+                                }
+                                else
+                                {
+                                    var bgMatch = Regex.Match(mainText, @"^(.{3,}?)\s*\(([^()]{2,70})\)\s*$");
+                                    if (bgMatch.Success)
+                                    {
+                                        int openParenIdx = bgMatch.Groups[1].Length;
+                                        mainText = bgMatch.Groups[1].Value.Trim();
+                                        bgText = bgMatch.Groups[2].Value.Trim();
+
+                                        if (mainSyl != null && mainSyl.Count > 0)
+                                        {
+                                            var splitMain = new System.Collections.Generic.List<SyllableItem>();
+                                            var splitBg = new System.Collections.Generic.List<SyllableItem>();
+                                            int bgOffset = bgMatch.Groups[2].Index;
+
+                                            foreach (var s in mainSyl)
+                                            {
+                                                if (s.CharStartIndex >= openParenIdx)
+                                                {
+                                                    string cleanSylText = s.Text.Trim('(', ')').Trim();
+                                                    int adjStart = Math.Max(0, s.CharStartIndex - bgOffset);
+                                                    splitBg.Add(new SyllableItem
+                                                    {
+                                                        StartTime = s.StartTime,
+                                                        EndTime = s.EndTime,
+                                                        Text = cleanSylText,
+                                                        CharStartIndex = adjStart,
+                                                        CharLength = Math.Min(cleanSylText.Length, Math.Max(1, bgText.Length - adjStart))
+                                                    });
+                                                }
+                                                else
+                                                {
+                                                    splitMain.Add(s);
+                                                }
+                                            }
+                                            mainSyl = splitMain;
+                                            bgSyl = splitBg;
+                                        }
+                                    }
+                                }
+                            }
+
+                            var vm = new LyricsLineViewModel(current.Time, mainText)
                             {
                                 EndTime = current.EndTime,
-                                Syllables = current.Syllables
+                                BackgroundText = bgText,
+                                Syllables = mainSyl,
+                                BackgroundSyllables = bgSyl
                             };
                             LyricsLines.Add(vm);
                         }
                     }
+
+                    FoldOverlappingBackgroundLines();
                 }
                 else
                 {
@@ -2750,49 +2871,39 @@ namespace NotchWin.ViewModels
 
 
             int bestIdx = -1;
-
-
-
-            for (int i = 0; i < LyricsLines.Count; i++)
-
-
-
+            int hint = CurrentLyricIndex;
+            if (hint >= 0 && hint < LyricsLines.Count && LyricsLines[hint].Time <= effectivePos)
             {
-
-
-
-                if (LyricsLines[i].Time <= effectivePos)
-
-
-
+                bestIdx = hint;
+                for (int i = hint + 1; i < LyricsLines.Count; i++)
                 {
-
-
-
-                    bestIdx = i;
-
-
-
+                    if (LyricsLines[i].Time <= effectivePos)
+                    {
+                        bestIdx = i;
+                    }
+                    else
+                    {
+                        break;
+                    }
                 }
-
-
-
-                else
-
-
-
+            }
+            else
+            {
+                int lo = 0;
+                int hi = (hint >= 0 && hint < LyricsLines.Count) ? hint - 1 : LyricsLines.Count - 1;
+                while (lo <= hi)
                 {
-
-
-
-                    break;
-
-
-
+                    int mid = lo + ((hi - lo) >> 1);
+                    if (LyricsLines[mid].Time <= effectivePos)
+                    {
+                        bestIdx = mid;
+                        lo = mid + 1;
+                    }
+                    else
+                    {
+                        hi = mid - 1;
+                    }
                 }
-
-
-
             }
 
 
@@ -2922,6 +3033,7 @@ namespace NotchWin.ViewModels
 
 
                 ActiveLyricText = LyricsLines[bestIdx].Text;
+                ActiveBackgroundLyricText = LyricsLines[bestIdx].BackgroundText ?? string.Empty;
 
 
 
@@ -3440,6 +3552,126 @@ namespace NotchWin.ViewModels
 
 
 
+        }
+
+        private static readonly Regex OverlapVocalizationTokenRegex = new(
+            @"^(?:o+h+|a+h+|u+h+|y+e+a+h*|m+h*m+|h+m+|n+a+h+|w+o+a+h+|w+o+h+|e+y+|h+e+y+|h+o+|l+a+|d+a+|b+a+|s+h+)$",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex OverlapNonWordRegex = new(
+            @"[^\p{L}\p{N}\s']+",
+            RegexOptions.Compiled);
+
+        /// <summary>
+        /// Melipat baris echo/ad-lib yang waktunya tumpang tindih ke sub-baris BackgroundText baris utama sebelumnya,
+        /// sehingga penyedia lirik tanpa tag eksplisit (seperti Apple/SpicyLyrics pada lagu duet/gema) tetap tampil rapi.
+        /// </summary>
+        private void FoldOverlappingBackgroundLines()
+        {
+            for (int i = 0; i + 1 < LyricsLines.Count; i++)
+            {
+                var prev = LyricsLines[i];
+                var curr = LyricsLines[i + 1];
+
+                if (!ShouldFoldAsOverlappingBackground(prev, curr))
+                    continue;
+
+                prev.BackgroundText = curr.Text;
+
+                if (curr.HasSyllables)
+                {
+                    prev.BackgroundSyllables = curr.Syllables;
+                }
+                else
+                {
+                    var bgEnd = curr.EndTime ?? (curr.Time + TimeSpan.FromSeconds(2.5));
+                    if (bgEnd <= curr.Time)
+                        bgEnd = curr.Time + TimeSpan.FromSeconds(1.5);
+
+                    prev.BackgroundSyllables = new List<SyllableItem>
+                    {
+                        new SyllableItem
+                        {
+                            StartTime = curr.Time,
+                            EndTime = bgEnd,
+                            Text = curr.Text,
+                            CharStartIndex = 0,
+                            CharLength = curr.Text.Length
+                        }
+                    };
+                }
+
+                if (curr.EndTime.HasValue && (!prev.EndTime.HasValue || curr.EndTime.Value > prev.EndTime.Value))
+                {
+                    prev.EndTime = curr.EndTime.Value;
+                }
+
+                // Hapus baris yang dilipat; i++ di akhir iterasi akan langsung melangkah ke pasangan baru setelah prev
+                LyricsLines.RemoveAt(i + 1);
+            }
+        }
+
+        private static bool ShouldFoldAsOverlappingBackground(LyricsLineViewModel prev, LyricsLineViewModel curr)
+        {
+            if (prev.IsInterlude || curr.IsInterlude)
+                return false;
+
+            if (prev.HasBackgroundText || curr.HasBackgroundText)
+                return false;
+
+            if (!prev.EndTime.HasValue)
+                return false;
+
+            double shiftSec = (curr.Time - prev.Time).TotalSeconds;
+            double overlapSec = (prev.EndTime.Value - curr.Time).TotalSeconds;
+            if (shiftSec < 0.25 || overlapSec < 0.25)
+                return false;
+
+            var prevTokens = TokenizeLyricWords(prev.Text);
+            var currTokens = TokenizeLyricWords(curr.Text);
+            if (prevTokens.Count == 0 || currTokens.Count == 0)
+                return false;
+
+            var prevSet = new HashSet<string>(prevTokens, StringComparer.Ordinal);
+            int sharedCount = 0;
+            for (int i = 0; i < currTokens.Count; i++)
+            {
+                if (prevSet.Contains(currTokens[i]))
+                    sharedCount++;
+            }
+
+            double ratio = (double)sharedCount / currTokens.Count;
+            bool isEcho = currTokens.Count <= prevTokens.Count + 1 &&
+                          (ratio >= 0.99 || (ratio >= 0.70 && (overlapSec >= 0.75 || currTokens.Count <= 2)));
+
+            if (isEcho)
+                return true;
+
+            return overlapSec >= 0.35 &&
+                   currTokens.Count <= 3 &&
+                   curr.Text.Length <= 22 &&
+                   (currTokens.All(tok => OverlapVocalizationTokenRegex.IsMatch(tok)) ||
+                    (prevTokens.Count >= 3 && currTokens.All(tok => tok.Length <= 3)));
+        }
+
+        private static List<string> TokenizeLyricWords(string? text)
+        {
+            if (string.IsNullOrWhiteSpace(text))
+                return new List<string>();
+
+            string normalized = text.Replace('\u2019', '\'').Replace('\u2018', '\'');
+            string cleaned = OverlapNonWordRegex.Replace(normalized, " ").ToLowerInvariant();
+            var parts = cleaned.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            var tokens = new List<string>(parts.Length);
+
+            foreach (var part in parts)
+            {
+                string trimmed = part.Trim('\'');
+                if (trimmed.Length > 0)
+                    tokens.Add(trimmed);
+            }
+
+            return tokens;
         }
 
 

@@ -103,6 +103,7 @@ namespace NotchWin.Services
         public event EventHandler? FrameUpdated;
         public event EventHandler? StateChanged;
         public event EventHandler? StyleChanged;
+        public event EventHandler<bool>? EnabledChanged;
         public event EventHandler<MascotAlertEventArgs>? MascotAlertTriggered;
         public event EventHandler<bool>? MusicStateChanged;
 
@@ -247,6 +248,7 @@ namespace NotchWin.Services
                     {
                         Stop();
                     }
+                    EnabledChanged?.Invoke(this, value);
                 }
             }
         }
@@ -255,7 +257,7 @@ namespace NotchWin.Services
         {
             _loopTimer = new DispatcherTimer(DispatcherPriority.Background)
             {
-                Interval = TimeSpan.FromMilliseconds(150)
+                Interval = TimeSpan.FromMilliseconds(250)
             };
             _loopTimer.Tick += OnLoopTick;
 
@@ -302,7 +304,7 @@ namespace NotchWin.Services
         {
             // Wink and tactile reaction on click
             State = PetState.Wink;
-            _temporaryStateTicks = 28; // ~700ms wink
+            _temporaryStateTicks = FrameUpdated != null ? 28 : 3; // ~700-900ms wink
             _lastMouseMoveTime = DateTime.UtcNow;
             TriggerAlert(MascotState.Happy, TimeSpan.FromSeconds(2.0));
         }
@@ -317,10 +319,12 @@ namespace NotchWin.Services
             _motionTimeSeconds += dt;
 
             // 1. Get Global Cursor Position & Idle Detection
+            bool cursorMoved = false;
             if (NativeMethods.GetCursorPos(out NativeMethods.POINT cursorPt))
             {
                 if (cursorPt.X != _lastCursorPos.X || cursorPt.Y != _lastCursorPos.Y)
                 {
+                    cursorMoved = true;
                     _lastCursorPos = cursorPt;
                     _lastMouseMoveTime = now;
 
@@ -338,6 +342,29 @@ namespace NotchWin.Services
                         State = PetState.Sleeping;
                     }
                 }
+            }
+
+            // Fast path: when no external FrameUpdated subscriber exists (WPF Storyboard mascots track cursor independently),
+            // only keep idle sleep & temporary wink ticks running at ultra-low frequency.
+            if (FrameUpdated == null)
+            {
+                TimeSpan lightInterval = _temporaryStateTicks > 0
+                    ? TimeSpan.FromMilliseconds(300)
+                    : TimeSpan.FromSeconds(2);
+                if (_loopTimer.Interval != lightInterval)
+                {
+                    _loopTimer.Interval = lightInterval;
+                }
+
+                if (_temporaryStateTicks > 0)
+                {
+                    _temporaryStateTicks--;
+                    if (_temporaryStateTicks == 0 && State == PetState.Wink)
+                    {
+                        State = PetState.Normal;
+                    }
+                }
+                return;
             }
 
             // Adaptive Framerate Regulation
@@ -359,11 +386,10 @@ namespace NotchWin.Services
             }
             else
             {
-                // Interactive expanded notch: full 30 FPS while active,
-                // drop to ~12 FPS once the cursor has been idle for a moment
-                bool idleExpanded = (now - _lastMouseMoveTime).TotalSeconds >= 2.0 && !_isMusicPlaying;
+                // Interactive expanded notch: drop to 120ms when cursor idle even during music
+                bool idleExpanded = !cursorMoved && (now - _lastMouseMoveTime).TotalSeconds >= 1.5;
                 targetInterval = idleExpanded
-                    ? TimeSpan.FromMilliseconds(83)
+                    ? TimeSpan.FromMilliseconds(120)
                     : TimeSpan.FromMilliseconds(33);
             }
 

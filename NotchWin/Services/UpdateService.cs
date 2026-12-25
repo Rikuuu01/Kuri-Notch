@@ -35,12 +35,12 @@ namespace NotchWin.Services
         public UpdateService()
         {
             var asmVer = typeof(UpdateService).Assembly.GetName().Version;
-            CurrentVersion = asmVer != null ? new Version(asmVer.Major, asmVer.Minor, Math.Max(0, asmVer.Build)) : new Version(1, 2, 0);
+            CurrentVersion = asmVer != null ? new Version(asmVer.Major, asmVer.Minor, Math.Max(0, asmVer.Build)) : new Version(1, 5, 0);
 
             string baseDir = AppDomain.CurrentDomain.BaseDirectory;
             IsInstalledViaSetup = File.Exists(Path.Combine(baseDir, "unins000.exe"));
 
-            _httpClient = new HttpClient
+            _httpClient = new HttpClient(SharedHttpClient.Handler, disposeHandler: false)
             {
                 Timeout = TimeSpan.FromSeconds(25)
             };
