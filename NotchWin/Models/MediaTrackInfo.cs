@@ -9,6 +9,7 @@ namespace NotchWin.Models
         public string Artist { get; set; } = string.Empty;
         public ImageSource? Thumbnail { get; set; }
         public bool IsPlaying { get; set; }
+        public double PlaybackRate { get; set; } = 1.0;
         public TimeSpan Position { get; set; } = TimeSpan.Zero;
         public TimeSpan Duration { get; set; } = TimeSpan.Zero;
         public bool HasMedia { get; set; }

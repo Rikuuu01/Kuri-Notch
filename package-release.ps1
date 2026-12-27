@@ -6,7 +6,7 @@ Write-Host "      NotchWin - Release Packaging Tool        " -ForegroundColor Cy
 Write-Host "===============================================" -ForegroundColor Cyan
 
 $projectDir = "$PSScriptRoot\NotchWin"
-$version = "1.5"
+$version = "1.6"
 $releaseDir = "$PSScriptRoot\release"
 $distDir = "$releaseDir\NotchWin-v$version-win-x64"
 $zipPath = "$releaseDir\NotchWin-v$version-win-x64.zip"

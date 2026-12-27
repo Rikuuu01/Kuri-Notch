@@ -40,6 +40,7 @@ namespace NotchWin.ViewModels
         public const double CollapsedWidth = 186.0;
 
         public const double CollapsedHeight = 32.0;
+        public const double CollapsedLyricsHeight = 42.0;
 
         public const double BaseExpandedWidth = 390.0;
 
@@ -53,6 +54,7 @@ namespace NotchWin.ViewModels
         public const double ExpandedControlCenterHeight = 318.0;
 
         public const double ExpandedMediaHeight = 248.0;
+        public const double ExpandedMediaLyricsHeight = 316.0;
         public const double ExpandedMediaPickerHeight = 326.0;
         public const double ExpandedScreenTimeHeight = 374.0;
         public const double ExpandedTranslateHeight = 294.0;
@@ -401,9 +403,17 @@ namespace NotchWin.ViewModels
 
 
 
+        public double CollapsedWidgetRowHeight =>
+            (WidgetHost?.CurrentWidgetType == WidgetType.Media &&
+             Media?.IsCollapsedLyricsActive == true &&
+             !IsNotificationDropdownActive)
+                ? CollapsedLyricsHeight
+                : CollapsedHeight;
+
         [ObservableProperty]
         [NotifyPropertyChangedFor(nameof(IsNotchVisible))]
         [NotifyPropertyChangedFor(nameof(IsSlimBarVisible))]
+        [NotifyPropertyChangedFor(nameof(CollapsedWidgetRowHeight))]
         private bool _isNotificationDropdownActive;
 
         partial void OnIsNotificationDropdownActiveChanged(bool value)
@@ -2217,6 +2227,17 @@ namespace NotchWin.ViewModels
 
                 }
 
+                else if (e.PropertyName == nameof(MediaViewModel.IsLyricsExpanded))
+                {
+                    Application.Current?.Dispatcher.Invoke(() =>
+                    {
+                        if (CurrentState == NotchState.Expanded && CurrentSlideIndex == MediaSlideIndex)
+                        {
+                            UpdateGeometryForState(CurrentState);
+                            StateAnimationRequested?.Invoke(this, EventArgs.Empty);
+                        }
+                    });
+                }
                 else if (e.PropertyName == nameof(MediaViewModel.IsLyricsVersionPickerOpen))
 
                 {
@@ -4147,7 +4168,6 @@ namespace NotchWin.ViewModels
             {
 
                 // Lebar notch konsisten mengikuti slide yang paling lebar (saat ini Cuaca 620px)
-
                 TargetWidth = MaxExpandedWidth;
 
 
@@ -4200,7 +4220,9 @@ namespace NotchWin.ViewModels
 
                 {
 
-                    TargetHeight = (Media?.IsLyricsVersionPickerOpen == true) ? ExpandedMediaPickerHeight : ExpandedMediaHeight;
+                    TargetHeight = (Media?.IsLyricsVersionPickerOpen == true)
+                        ? ExpandedMediaPickerHeight
+                        : (Media?.IsLyricsExpanded == true ? ExpandedMediaLyricsHeight : ExpandedMediaHeight);
 
                 }
 
@@ -4394,6 +4416,7 @@ namespace NotchWin.ViewModels
                     collapsedWidth = Math.Max(265.0, collapsedWidth);
                 }
 
+                OnPropertyChanged(nameof(CollapsedWidgetRowHeight));
                 if (IsNotificationDropdownActive)
                 {
                     TargetWidth = Math.Max(collapsedWidth, 420.0);
@@ -4403,8 +4426,8 @@ namespace NotchWin.ViewModels
                 else
                 {
                     TargetWidth = collapsedWidth;
-                    TargetHeight = CollapsedHeight;
-                    TargetCornerRadius = CollapsedCornerRadius;
+                    TargetHeight = CollapsedWidgetRowHeight;
+                    TargetCornerRadius = TargetHeight > CollapsedHeight ? 18.0 : CollapsedCornerRadius;
                 }
 
             }

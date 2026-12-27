@@ -35,7 +35,7 @@ namespace NotchWin.Services
         public UpdateService()
         {
             var asmVer = typeof(UpdateService).Assembly.GetName().Version;
-            CurrentVersion = asmVer != null ? new Version(asmVer.Major, asmVer.Minor, Math.Max(0, asmVer.Build)) : new Version(1, 5, 0);
+            CurrentVersion = asmVer != null ? new Version(asmVer.Major, asmVer.Minor, Math.Max(0, asmVer.Build)) : new Version(1, 6, 0);
 
             string baseDir = AppDomain.CurrentDomain.BaseDirectory;
             IsInstalledViaSetup = File.Exists(Path.Combine(baseDir, "unins000.exe"));

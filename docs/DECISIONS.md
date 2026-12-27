@@ -1701,3 +1701,106 @@ Dokumen ini mencatat keputusan teknis, arsitektur, dan desain yang diambil selam
      - Konsolidasi 7 `HttpClient` ke satu `SocketsHttpHandler`, menunda inisialisasi Tier 2 (`700ms`), mengaktifkan `buffered: true` di Serilog, dan memindahkan log hover/media berulang ke `Debug`.
 - **Hasil**:
   Aplikasi jauh lebih ringan di RAM, disk, CPU idle, GPU compositing, serta waktu startup tetap instan tanpa mengurangi fungsionalitas atau kehalusan animasi.
+
+---
+
+### Keputusan 124: Sinkronisasi Akurat Waktu Pemutaran Media (*Active Audio Priority, Pause Anchor & PlaybackRate*)
+
+- **Tanggal**: 2026-12-27
+- **Konteks**:
+  Ditemukan ketidaksinkronan waktu lagu antara Notch dan aplikasi musik:
+  1. Ketika beberapa sesi SMTC sama-sama berstatus `Playing` (mis. `Spotify.exe` dalam mode *remote Connect* tanpa output audio dan `Rustify.exe` yang benar-benar memutar audio di WASAPI), Windows `GetCurrentSession()` menunjuk ke sesi senyap yang selisih ~11–12 detik atau menyebabkan sesi berpindah bolak-balik saat transisi lagu.
+  2. `RefreshTrackInfoAsync` tidak diserialisasi sehingga pembaruan paralel maupun transisi SMTC yang terpecah (`TimelinePropertiesChanged` lebih dulu dari `MediaPropertiesChanged`) mencampur judul lama dengan durasi/posisi baru, sekaligus mendekode ulang thumbnail tiap detik.
+  3. Transisi *Paused → Playing* sebelum `LastUpdatedTime` diperbarui ikut menambahkan durasi jeda ke posisi lagu, sementara `PlaybackRate` ($\ne 1.0$) diabaikan dan *deadband* `350 ms` di UI mempertahankan selisih tampilan detik.
+- **Implementasi**:
+  1. **Prioritas Sesi Audio Aktif & Serialisasi SMTC (`MediaService.cs`)**:
+     - Menambahkan gerbang `_smtcGate` (`SemaphoreSlim`), *thumbnail caching* per `(AppId, Title, Artist, Duration)`, penjaga transisi terpecah (*torn-transition defer*), serta resolver WASAPI via `NAudio.CoreAudioApi.MMDeviceEnumerator` (hanya berjalan saat terdapat $\ge 2$ sesi SMTC `Playing`) untuk memprioritaskan aplikasi yang benar-benar mengeluarkan audio.
+     - Menambahkan penjaga *Paused → Playing* berbasis `_lastPausedTimelineUpdatedTime`, dukungan `PlaybackRate`, penyesuaian `StartTime` pada `SeekToAsync`, serta *resync timer* `1,8 s` yang otomatis nonaktif (`Timeout.Infinite`) ketika jeda/tidak ada media.
+  2. **Sinkronisasi Timer & Seek UI (`MediaTrackInfo.cs`, `MediaViewModel.cs`)**:
+     - Menambahkan `PlaybackRate` ke `MediaTrackInfo` untuk menskalakan `_playbackStopwatch.Elapsed`.
+     - Menyamakan sinkronisasi `_lastAnchoredPlaybackState`, mengecilkan *deadband* menjadi konvergensi halus `50–180 ms` dan *snap* $> 180\text{ ms}$, serta menambahkan jendela pengabaian gema pra-seek `800 ms` setelah `SeekToSecondsAsync`.
+- **Hasil**:
+  Notch otomatis mengunci ke aplikasi pemutar audio aktif yang sebenarnya, waktu pemutaran dan lirik sinkron erat dengan aplikasi musik, serta transisi jeda/seek/ganti lagu bebas lonjakan maupun posisi nyangkut.
+
+---
+
+### Keputusan 125: Tampilan Lirik 2 Baris pada Mode *Collapsed Notch* (Aktif + Kalimat Selanjutnya)
+
+- **Tanggal**: 2026-12-27
+- **Konteks**:
+  Pengguna meminta agar lirik di *collapsed notch* menampilkan 2 baris: baris pertama lirik yang sedang aktif dinyanyikan dan baris kedua kalimat lirik selanjutnya, sambil tetap menjaga tampilan vokal latar (*background vocal*) dan mencegah pemotongan vertikal maupun horizontal.
+- **Implementasi**:
+  1. **Layout & Ruang Vertikal (`NotchWindow.xaml`)**:
+     - Menaikkan kontainer `CollapsedLyricsContainer` menjadi `Height="28"` (`Height="27"` di kontainer dalam) di dalam pill *collapsed* `32px` dan menyesuaikan sub-baris menjadi `FontSize="9.5"`, `LineHeight="11"` (`Margin="0,-0.5,0,0"`).
+  2. **Logika Sub-Baris, Tipografi & Pengukuran Lebar (`NotchWindow.xaml.cs`)**:
+     - Menambahkan `GetCollapsedNextLyric` (melewati penanda interlude/baris kosong) dan `GetCollapsedSubLineContent` agar sub-baris menampilkan *background vocal* bersapu karaoke jika baris aktif memiliki vokal latar, atau kalimat lirik berikutnya (`#94A3B8`, `FontWeight="Normal"`, overlay karaoke tersembunyi) untuk semua baris biasa.
+     - Memperbarui `MeasureCollapsedLyricTextWidth`, `ComputeCollapsedTwoLineTypography`, `ApplyCollapsedSlotContent`, dan `UpdateCollapsedLyricsWidth` untuk menimbang bobot font (`SemiBold` vs `Normal`) serta menyesuaikan skala font (`11 → 9,5` baris atas, `9,5 → 8,5` baris bawah) dan lebar notch dinamis agar kedua baris terbaca rapi tanpa terpotong.
+- **Hasil**:
+  *Collapsed notch* kini menampilkan lirik aktif dan lirik berikutnya secara bersamaan dengan kontras visual yang jelas serta transisi naik yang halus.
+
+---
+
+### Keputusan 126: Animasi Transisi Lirik *Collapsed Notch* (*Scale-Depth, Staggered Cascade & Generation Guard*)
+
+- **Tanggal**: 2026-12-27
+- **Konteks**:
+  Animasi perpindahan lirik lama memakai `CubicEase(EaseIn)` lurus, jeda kosong `80ms`, tanpa efek kedalaman skala/kaskade pada baris ke-2, serta tanpa token generasi sehingga perpindahan cepat berisiko membersihkan slot yang baru menjadi aktif.
+- **Implementasi**:
+  1. **Transformasi Skala & Sub-Baris (`NotchWindow.xaml`)**:
+     - Menambahkan `ScaleTransform` (`CollapsedLyricScaleA/B`) bersama `TranslateTransform` dengan `RenderTransformOrigin="0.5,0.5"` pada `CollapsedLyricSlotA/B`, serta `CollapsedSubTransformA/B` pada `CollapsedBgHostA/B`.
+  2. **Animasi Berlapis & Penjaga Generasi (`NotchWindow.xaml.cs`)**:
+     - Menambahkan easing *frozen* (`QuinticEase`, `QuarticEase`, `CubicEase` `EaseOut`), *overlapping cross-dissolve* (`32ms`), penskalaan keluar (`1,0 → 0,94/0,92`) & masuk (`0,93/0,92 → 1,0`), kaskade bertahap `+36ms` khusus baris ke-2, arah otomatis maju/mundur saat *seek*, serta `_collapsedLyricTransitionGen` agar `.Completed` usang tidak menimpa lirik terbaru.
+- **Hasil**:
+  Perpindahan lirik di *collapsed notch* terasa lebih hidup, halus, dan tahan terhadap perpindahan baris cepat maupun *seek* mundur.
+
+---
+
+### Keputusan 127: Konveyor Vertikal 3-Jalur agar Baris ke-2 Benar-Benar Bergeser ke Atas (*Upward Lyric Roll*)
+
+- **Tanggal**: 2026-12-27
+- **Konteks**:
+  Pada model tukar-slot sebelumnya (`SlotA` ↔ `SlotB` membungkus 2 baris bersama), baris ke-2 ikut memudar menghilang ke atas bersama baris ke-1 lalu muncul ulang di slot baru, sehingga terasa seperti menghilang bukan bergeser ke atas.
+- **Implementasi**:
+  1. **Pemisahan 3 Jalur Independen (`NotchWindow.xaml`)**:
+     - Memisahkan baris aktif (`CollapsedLyricSlotA`), baris berikutnya/vokal latar (`CollapsedBgHostA` dengan `CollapsedSubScaleA` & `CollapsedSubTransformA`), dan bayangan baris keluar (`CollapsedLyricSlotB`) sebagai tiga jalur paralel di dalam `CollapsedLyricsContainer` (`Height="28"`).
+  2. **Transisi Kontinu Tanpa Menghilang (`NotchWindow.xaml.cs`)**:
+     - Ketika baris berikutnya di baris ke-2 dipromosikan menjadi baris aktif (`promotedFromSub`), `CollapsedLyricSlotA` langsung dimulai dari posisi visual baris ke-2 (`Y = 13,0`, skala `prevSubFontSize / newLeadFontSize`), lalu meluncur naik bersama `CollapsedLyricSlotB` (`Y: 1 → -11`) dan `CollapsedBgHostA` baru (`Y: 26 → 14`) dengan *pitch* seragam `12px` selama `320ms`.
+     - Posisi akhir aktif otomatis menyesuaikan `Y = 1,0` saat 2 baris tampil dan `Y = 6,5` saat hanya 1 baris (baris akhir).
+- **Hasil**:
+  Kalimat lirik pada baris kedua benar-benar terlihat bergeser naik ke posisi lirik utama tanpa menghilang atau berkedip, sementara baris lama keluar ke atas dan baris baru masuk dari bawah secara berurutan.
+
+---
+
+### Keputusan 128: Titik Hitung Mundur Interlude Instrumen Ala Apple Music (`● ● ●`)
+
+- **Tanggal**: 2026-12-27
+- **Konteks**:
+  Pengguna meminta penerapan indikator 3 titik berdenyut/berurutan saat jeda instrumen panjang antar-bait seperti pada tangkapan layar yang dikirim. Sebelumnya, `MediaViewModel` belum menyisipkan jeda otomatis di antara baris berdurasi/jarak panjang ketika penyedia lirik tidak memberi baris kosong, `UpdateCountdown` masih kosong, serta UI *Expanded* dan *Collapsed* menampilkan ikon not balok statis.
+- **Implementasi**:
+  1. **Deteksi Jeda Instrumen Otomatis (`MediaViewModel.cs`)**:
+     - Menambahkan `InsertInstrumentalInterludes()` setelah `FoldOverlappingBackgroundLines()` untuk mendeteksi jeda hening $\ge 3,8\text{ s}$ (saat `EndTime`/silabel tersedia) atau $\ge 4,5\text{ s}$ setelah estimasi durasi nyanyi (pada LRC standar), serta menandai intro $\ge 4,5\text{ s}$ dengan `EndTime` yang presisi.
+  2. **Animasi 3 Titik Progresif (`LyricsLineViewModel.cs`, `MediaViewModel.cs`)**:
+     - Mengaktifkan properti teramati `Dot1..3Opacity`, `Dot1..3Scale`, `Dot1..3OffsetY` beserta pass-through `ActiveDot1..3*` pada `MediaViewModel` melalui `UpdateCountdown(currentPos, interludeEnd)` (progres berurutan 3 fase + gelombang napas halus, berhenti otomatis saat jeda).
+  3. **UI Expanded & Collapsed (`NotchWindow.xaml`, `NotchWindow.xaml.cs`)**:
+     - Mengganti ikon not statis pada daftar lirik *Expanded* dan *Collapsed Notch* menjadi 3 titik `Ellipse` teranimasi; pada mode *Collapsed* menampilkan pratinjau kalimat lirik berikutnya di baris bawah (`CollapsedInterludeNextLyric`) dan mempromosikannya naik mulus ke baris ke-1 saat vokal kembali masuk.
+- **Hasil**:
+  Baik di panel *Expanded* maupun *Collapsed Notch*, jeda instrumental panjang otomatis menampilkan 3 titik interlude hidup yang sinkron dengan waktu lagu.
+
+---
+
+### Keputusan 129: Perluasan Tinggi Notch ke Bawah Saat Lirik Aktif (*Collapsed & Expanded*, Lebar Tetap Standar)
+
+- **Tanggal**: 2026-12-27
+- **Konteks**:
+  Pengguna meminta agar dimensi ke samping dikembalikan ke ukuran standar semula (tidak dilebarkan horizontal), dan ruang tambahannya dialihkan ke bawah (tinggi vertikal notch bertambah) khusus saat lirik aktif.
+- **Implementasi**:
+  1. **Pengembalian Lebar Standar (`NotchViewModel.cs`, `NotchWindow.xaml`, `NotchWindow.xaml.cs`)**:
+     - Mengembalikan `MaxCollapsedLyricsWidth = 480`, `MinCollapsedLyricTextWidth = 60`, lebar media *collapsed* `baseMediaW + 140`, lebar *expanded* `TargetWidth = MaxExpandedWidth` (`620`), `MediaHubGrid.Width = 584`, `LyricsCanvas`/`LyricsItemsControl` `340`, dan `MaxWidth="336"`.
+  2. **Penambahan Tinggi Vertikal *Collapsed Notch* Saat Lirik Aktif (`NotchViewModel.cs`, `NotchWindow.xaml`, `NotchWindow.xaml.cs`)**:
+     - Menambahkan `CollapsedLyricsHeight = 42.0` (`+10 px` dari `CollapsedHeight = 32.0`) dan `CollapsedWidgetRowHeight` yang hanya aktif saat `WidgetType.Media && Media.IsCollapsedLyricsActive`.
+     - Membinding `CollapsedWidgetsContainer.Height` ke `CollapsedWidgetRowHeight` (`RowDefinition Height="Auto"`), mempertinggi `CollapsedLyricsContainer` ke `36px` (`Line 1` `11,5pt` di `Y=2`, `Line 2` `10pt` di `Y=19`, `singleLineLeadY=10`, *roll pitch* `16,5px`).
+  3. **Penambahan Tinggi Vertikal *Expanded Notch* Saat Lirik Aktif (`NotchViewModel.cs`, `NotchWindow.xaml`, `NotchWindow.xaml.cs`)**:
+     - Menambahkan `ExpandedMediaLyricsHeight = 316.0` (`+68 px` dari `ExpandedMediaHeight = 248.0`) saat berada di tab Media dan `Media.IsLyricsExpanded == true`.
+     - Memperpanjang `LyricsContainer` ke `218px`, `LyricsCanvas` ke `182px` (**5 baris lirik sekaligus**), memperbarui pemusatan gulir `LyricsTranslateTransform.Y` ke `(2 - idx) * 36.0` (`Y="74"` awal), serta menyelaraskan `MediaPlayerContainer` dengan `VerticalAlignment="Center"`.
+- **Hasil**:
+  Lebar notch tetap ramping sesuai desain asli, sementara lirik di mode *Collapsed* maupun *Expanded* mendapat ruang vertikal yang jauh lebih lega dan nyaman dibaca.

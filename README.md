@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Rikuuu01/Kuri-Notch/releases/latest"><img src="https://img.shields.io/badge/Release-v1.5-38BDF8?style=for-the-badge&logo=windows&logoColor=white" alt="Release v1.5"></a>
+  <a href="https://github.com/Rikuuu01/Kuri-Notch/releases/latest"><img src="https://img.shields.io/badge/Release-v1.6-38BDF8?style=for-the-badge&logo=windows&logoColor=white" alt="Release v1.6"></a>
   <a href="https://dotnet.microsoft.com/download/dotnet/8.0"><img src="https://img.shields.io/badge/.NET-8.0%20WPF-818CF8?style=for-the-badge&logo=dotnet&logoColor=white" alt=".NET 8.0 WPF"></a>
   <a href="#"><img src="https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011-34D399?style=for-the-badge&logo=windows11&logoColor=white" alt="Windows 10/11"></a>
   <a href="#"><img src="https://img.shields.io/badge/Arch-x64%20%7C%20x86-F472B6?style=for-the-badge" alt="x64 / x86"></a>
@@ -35,10 +35,10 @@
 
 | Package Type | Architecture | Download Link | Description |
 | :--- | :---: | :--- | :--- |
-| **Setup Installer** *(Recommended)* | **x64 (64-bit)** | [⬇️ **Kuri-Setup-v1.5-x64.exe**](https://github.com/Rikuuu01/Kuri-Notch/releases/download/v1.5.0/Kuri-Setup-v1.5-x64.exe) | Full wizard installer with autostart and Start Menu shortcuts |
-| **Setup Installer** | **x86 (32-bit)** | [⬇️ **Kuri-Setup-v1.5-x86.exe**](https://github.com/Rikuuu01/Kuri-Notch/releases/download/v1.5.0/Kuri-Setup-v1.5-x86.exe) | For 32-bit Windows devices and lightweight tablets |
-| **Portable ZIP** | **x64 (64-bit)** | [⬇️ **Kuri-v1.5-win-x64.zip**](https://github.com/Rikuuu01/Kuri-Notch/releases/download/v1.5.0/Kuri-v1.5-win-x64.zip) | Standalone portable executable. Extract and run `NotchWin.exe` |
-| **Portable ZIP** | **x86 (32-bit)** | [⬇️ **Kuri-v1.5-win-x86.zip**](https://github.com/Rikuuu01/Kuri-Notch/releases/download/v1.5.0/Kuri-v1.5-win-x86.zip) | Standalone portable 32-bit executable |
+| **Setup Installer** *(Recommended)* | **x64 (64-bit)** | [⬇️ **Kuri-Setup-v1.6-x64.exe**](https://github.com/Rikuuu01/Kuri-Notch/releases/download/v1.6.0/Kuri-Setup-v1.6-x64.exe) | Full wizard installer with autostart and Start Menu shortcuts |
+| **Setup Installer** | **x86 (32-bit)** | [⬇️ **Kuri-Setup-v1.6-x86.exe**](https://github.com/Rikuuu01/Kuri-Notch/releases/download/v1.6.0/Kuri-Setup-v1.6-x86.exe) | For 32-bit Windows devices and lightweight tablets |
+| **Portable ZIP** | **x64 (64-bit)** | [⬇️ **Kuri-v1.6-win-x64.zip**](https://github.com/Rikuuu01/Kuri-Notch/releases/download/v1.6.0/Kuri-v1.6-win-x64.zip) | Standalone portable executable. Extract and run `NotchWin.exe` |
+| **Portable ZIP** | **x86 (32-bit)** | [⬇️ **Kuri-v1.6-win-x86.zip**](https://github.com/Rikuuu01/Kuri-Notch/releases/download/v1.6.0/Kuri-v1.6-win-x86.zip) | Standalone portable 32-bit executable |
 
 ---
 
@@ -88,9 +88,9 @@ Access your PC essentials directly inside the Notch without opening the Windows 
 - **Sliders & Audio Output Switcher**: Precision sliders for Volume & Display Brightness with an inline drop-down-free sound output device switcher (Speakers, Headphones, FxSound, etc.).
 
 ### 🎵 2. Dynamic Media Player & Syllable-Sync Lyrics
-- **Windows SMTC Sync**: Integrates automatically with Spotify, Apple Music, Tidal, YouTube Music, Chrome, and desktop players.
-- **Syllable-by-Syllable Karaoke & Background Vocals**: Powered by **SpicyLyrics API**, **LyricsPlus (Apple Music)**, **TTML**, and **LRC-RED**. Supports word-by-word highlighting plus dimmer Apple-style background/echo vocal sub-lines across both Expanded and Collapsed modes.
-- **Collapsed Mini Karaoke**: Keep lyrics singing across your screen even when the notch is collapsed!
+- **Windows SMTC & Active Audio Lock**: Integrates automatically with Spotify, Apple Music, Tidal, Chrome, and desktop players while prioritizing sessions actively outputting WASAPI audio.
+- **Syllable-by-Syllable Karaoke, Background Vocals & Interlude Dots**: Powered by **SpicyLyrics API**, **LyricsPlus (Apple Music)**, **TTML**, and **LRC-RED**. Features word-by-word highlighting, dimmer Apple-style background/echo sub-lines, and progressive `● ● ●` instrumental interlude dots across both Expanded and Collapsed modes.
+- **2-Line Collapsed Mini Karaoke**: Displays the active line alongside the next lyric line or background vocal with an upward conveyor animation, expanding the notch cleanly downward only while lyrics are active.
 - **Album Art Aura**: Dynamic background glow that adapts to the album art palette.
 - **Isolated Startup Greeting**: Welcome mode preserves clean idle dimensions and seamlessly transitions into full active lyrics after greeting completes.
 
@@ -131,13 +131,13 @@ Access your PC essentials directly inside the Notch without opening the Windows 
 ## 📦 Installation Guide
 
 ### Option A: Setup Installer (Recommended)
-1. Download **`Kuri-Setup-v1.5-x64.exe`** from [GitHub Releases](https://github.com/Rikuuu01/Kuri-Notch/releases/latest).
+1. Download **`Kuri-Setup-v1.6-x64.exe`** from [GitHub Releases](https://github.com/Rikuuu01/Kuri-Notch/releases/latest).
 2. Run the installer wizard.
 3. Choose whether to launch Kuri on Windows startup.
 4. Enjoy! Kuri will appear gracefully at the top of your primary display.
 
 ### Option B: Portable Mode
-1. Download **`Kuri-v1.5-win-x64.zip`** from [GitHub Releases](https://github.com/Rikuuu01/Kuri-Notch/releases/latest).
+1. Download **`Kuri-v1.6-win-x64.zip`** from [GitHub Releases](https://github.com/Rikuuu01/Kuri-Notch/releases/latest).
 2. Extract the archive into any preferred folder (e.g. `C:\Program Files\Kuri` or `D:\Tools\Kuri`).
 3. Double click **`NotchWin.exe`** to run.
 
@@ -196,6 +196,7 @@ DynamicNotchWindows/
 - [x] AI Translate tab with auto language detection and multi-endpoint fallback
 - [x] Apple Music-style Background Vocals (`x-bg`, `isBackground`, parenthesized, and overlapping echo/ad-lib detection)
 - [x] Notification Stacking, Do Not Disturb (DND), and Major v1.5 Performance Optimization (Lazy UI, 24 FPS caps, pooled HTTP, cache pruning)
+- [x] Precision WASAPI-locked SMTC sync, 2-line upward-rolling Collapsed Lyrics, Interlude dots (`● ● ●`), and downward-only lyrics height expansion (v1.6)
 - [ ] Multi-monitor independent notch placement
 - [ ] Custom community pet avatar importer (.SVG / .Lottie)
 - [ ] Spotify Canvas animated video background support

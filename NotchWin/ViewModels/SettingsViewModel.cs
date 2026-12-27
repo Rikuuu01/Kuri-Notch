@@ -1960,8 +1960,8 @@ namespace NotchWin.ViewModels
             {
                 IsUpdateAvailable = true,
                 CurrentVersion = _updateService.CurrentVersion,
-                LatestVersion = new Version(1, 6, 0),
-                Title = "Kuri 1.6.0 - Update Test",
+                LatestVersion = new Version(1, 7, 0),
+                Title = "Kuri 1.7.0 - Update Test",
                 ReleaseDate = DateTime.Now.ToString("yyyy-MM-dd"),
                 Changelog = "- Pengujian Fitur: Notifikasi Konfirmasi di Notch [Ignore] & [Update]\n- Pengujian Fitur: Unduhan OTA dengan progress bar real-time\n- Pengujian Fitur: Penampil Catatan Rilis di Pengaturan",
                 DownloadUrl = "test://simulate"

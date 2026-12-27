@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Linq;
@@ -7,6 +9,8 @@ using System.Threading.Tasks;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Windows.Media.Control;
+using NAudio.CoreAudioApi;
+using NAudio.CoreAudioApi.Interfaces;
 using NotchWin.Models;
 using Serilog;
 
@@ -17,10 +21,24 @@ namespace NotchWin.Services
         private GlobalSystemMediaTransportControlsSessionManager? _sessionManager;
         private GlobalSystemMediaTransportControlsSession? _currentSession;
         private readonly object _lock = new object();
+        private readonly SemaphoreSlim _smtcGate = new SemaphoreSlim(1, 1);
+        private Timer? _resyncTimer;
+        private Timer? _deferredRefreshTimer;
+        private long _lastCommitTicksUtc;
         private bool _isDisposed;
 
         private MediaTrackInfo? _lockedPlayingTrack;
+        private MediaTrackInfo? _lastAppliedTrack;
         private bool _userRequestedSkip;
+
+        private string _cachedThumbnailKey = string.Empty;
+        private ImageSource? _cachedThumbnail;
+
+        private GlobalSystemMediaTransportControlsSession? _lastTrackedSession;
+        private bool? _lastObservedWasPlaying;
+        private DateTimeOffset _lastPausedTimelineUpdatedTime = DateTimeOffset.MinValue;
+        private DateTimeOffset _lastPlayingTransitionUtc = DateTimeOffset.MinValue;
+        private int _tornTransitionDeferCount;
 
         public event EventHandler<MediaTrackInfo>? MediaTrackChanged;
         public event EventHandler<bool>? PlaybackStateChanged;
@@ -32,6 +50,8 @@ namespace NotchWin.Services
             try
             {
                 Log.Information("Initializing Windows SMTC MediaService...");
+                _resyncTimer = new Timer(_ => OnResyncTimerElapsed(), null, Timeout.Infinite, Timeout.Infinite);
+                _deferredRefreshTimer = new Timer(_ => _ = TriggerSerializedRefreshAsync(), null, Timeout.Infinite, Timeout.Infinite);
                 _sessionManager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
 
                 if (_sessionManager != null)
@@ -50,6 +70,99 @@ namespace NotchWin.Services
             {
                 Log.Error(ex, "Failed to initialize SMTC MediaService");
             }
+        }
+
+        private void OnResyncTimerElapsed()
+        {
+            if (_isDisposed || _sessionManager == null) return;
+            var track = CurrentTrack;
+            if (!track.HasMedia || !track.IsPlaying) return;
+
+            long msSinceCommit = Environment.TickCount64 - Interlocked.Read(ref _lastCommitTicksUtc);
+            _ = RunPeriodicSyncCheckAsync(msSinceCommit);
+        }
+
+        private async Task RunPeriodicSyncCheckAsync(long msSinceCommit)
+        {
+            if (_isDisposed || _sessionManager == null) return;
+            if (!await _smtcGate.WaitAsync(0)) return;
+            try
+            {
+                if (_isDisposed || _sessionManager == null) return;
+                var sessions = _sessionManager.GetSessions();
+                int playingCount = 0;
+                foreach (var s in sessions)
+                {
+                    try
+                    {
+                        var pi = s.GetPlaybackInfo();
+                        if (pi?.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing)
+                            playingCount++;
+                    }
+                    catch { }
+                }
+
+                var beforeSession = _currentSession;
+                // Re-evaluate session ownership when >= 2 Playing sessions exist (e.g. Spotify remote vs active audio player)
+                if (playingCount >= 2)
+                {
+                    await SelectActiveSessionCoreAsync();
+                }
+
+                if (ReferenceEquals(beforeSession, _currentSession) && msSinceCommit >= 1400)
+                {
+                    await RefreshTrackInfoCoreAsync();
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Debug(ex, "Error during periodic SMTC resync check");
+            }
+            finally
+            {
+                _smtcGate.Release();
+            }
+        }
+
+        private async Task TriggerSerializedRefreshAsync()
+        {
+            if (_isDisposed || _sessionManager == null) return;
+            await _smtcGate.WaitAsync();
+            try
+            {
+                if (_isDisposed) return;
+                await RefreshTrackInfoCoreAsync();
+            }
+            catch (Exception ex)
+            {
+                Log.Debug(ex, "Error in deferred SMTC refresh");
+            }
+            finally
+            {
+                _smtcGate.Release();
+            }
+        }
+
+        private void ScheduleDeferredRefresh(int delayMs)
+        {
+            if (_isDisposed) return;
+            try
+            {
+                _deferredRefreshTimer?.Change(delayMs, Timeout.Infinite);
+            }
+            catch { }
+        }
+
+        private void UpdateResyncTimerState(bool isActivelyPlaying)
+        {
+            if (_isDisposed) return;
+            try
+            {
+                _resyncTimer?.Change(
+                    isActivelyPlaying ? 1800 : Timeout.Infinite,
+                    isActivelyPlaying ? 1800 : Timeout.Infinite);
+            }
+            catch { }
         }
 
         private async void SessionManager_CurrentSessionChanged(GlobalSystemMediaTransportControlsSessionManager sender, CurrentSessionChangedEventArgs args)
@@ -78,9 +191,25 @@ namespace NotchWin.Services
 
         private async Task SelectActiveSessionAsync()
         {
-            if (_sessionManager == null) return;
+            if (_isDisposed || _sessionManager == null) return;
+            await _smtcGate.WaitAsync();
+            try
+            {
+                if (_isDisposed) return;
+                await SelectActiveSessionCoreAsync();
+            }
+            finally
+            {
+                _smtcGate.Release();
+            }
+        }
+
+        private async Task SelectActiveSessionCoreAsync()
+        {
+            if (_sessionManager == null || _isDisposed) return;
 
             GlobalSystemMediaTransportControlsSession? candidate = null;
+            GlobalSystemMediaTransportControlsSession? currentSnapshot = null;
 
             try
             {
@@ -121,38 +250,26 @@ namespace NotchWin.Services
                             UnsubscribeFromSession(_currentSession);
                             _currentSession = null;
                         }
-                        else if (curInfo.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing)
+                        else
                         {
-                            var newCurrent = _sessionManager.GetCurrentSession();
-                            if (newCurrent != null && newCurrent != _currentSession &&
-                                newCurrent.SourceAppUserModelId == _currentSession.SourceAppUserModelId)
-                            {
-                                Log.Debug("Keeping currently playing session for {AppId}; ignoring same-app hover session switch.", _currentSession.SourceAppUserModelId);
-                                return;
-                            }
+                            currentSnapshot = _currentSession;
                         }
                     }
                 }
 
                 candidate = _sessionManager.GetCurrentSession();
                 GlobalSystemMediaTransportControlsSessionPlaybackInfo? info = null;
-                try { info = candidate?.GetPlaybackInfo(); } catch { candidate = null; }
+                try { info = candidate?.GetPlaybackInfo(); } catch { candidate = null; info = null; }
 
                 if (info == null ||
                     info.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Closed ||
                     info.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Stopped)
                 {
-                    candidate = sessions.FirstOrDefault(s =>
-                    {
-                        try
-                        {
-                            var pi = s.GetPlaybackInfo();
-                            return pi != null &&
-                                   pi.PlaybackStatus != GlobalSystemMediaTransportControlsSessionPlaybackStatus.Closed &&
-                                   pi.PlaybackStatus != GlobalSystemMediaTransportControlsSessionPlaybackStatus.Stopped;
-                        }
-                        catch { return false; }
-                    });
+                    candidate = FindPreferredSessionFromList(sessions, null, currentSnapshot, null);
+                }
+                else
+                {
+                    candidate = FindPreferredSessionFromList(sessions, candidate, currentSnapshot, null);
                 }
             }
             catch (Exception ex)
@@ -185,7 +302,7 @@ namespace NotchWin.Services
                 }
             }
 
-            await RefreshTrackInfoAsync();
+            await RefreshTrackInfoCoreAsync();
         }
 
         private void SubscribeToSession(GlobalSystemMediaTransportControlsSession session)
@@ -210,16 +327,26 @@ namespace NotchWin.Services
 
         private async void Session_MediaPropertiesChanged(GlobalSystemMediaTransportControlsSession sender, MediaPropertiesChangedEventArgs args)
         {
-            await RefreshTrackInfoAsync();
+            await RefreshTrackInfoForSessionAsync(sender);
         }
 
         private async void Session_PlaybackInfoChanged(GlobalSystemMediaTransportControlsSession sender, PlaybackInfoChangedEventArgs args)
         {
-            await RefreshTrackInfoAsync();
+            await RefreshTrackInfoForSessionAsync(sender);
         }
 
         private async void Session_TimelinePropertiesChanged(GlobalSystemMediaTransportControlsSession sender, TimelinePropertiesChangedEventArgs args)
         {
+            await RefreshTrackInfoForSessionAsync(sender);
+        }
+
+        private async Task RefreshTrackInfoForSessionAsync(GlobalSystemMediaTransportControlsSession sender)
+        {
+            if (_isDisposed) return;
+            lock (_lock)
+            {
+                if (_currentSession != sender) return;
+            }
             await RefreshTrackInfoAsync();
         }
 
@@ -229,14 +356,7 @@ namespace NotchWin.Services
             {
                 if (_sessionManager == null) return null;
                 var sessions = _sessionManager.GetSessions();
-                return sessions.FirstOrDefault(s =>
-                {
-                    if (excludeSession != null && s == excludeSession) return false;
-                    var pi = s.GetPlaybackInfo();
-                    return pi != null &&
-                           pi.PlaybackStatus != GlobalSystemMediaTransportControlsSessionPlaybackStatus.Closed &&
-                           pi.PlaybackStatus != GlobalSystemMediaTransportControlsSessionPlaybackStatus.Stopped;
-                });
+                return FindPreferredSessionFromList(sessions, _sessionManager.GetCurrentSession(), null, excludeSession);
             }
             catch (Exception ex)
             {
@@ -245,230 +365,576 @@ namespace NotchWin.Services
             }
         }
 
-        public async Task RefreshTrackInfoAsync()
+        private GlobalSystemMediaTransportControlsSession? FindPreferredSessionFromList(
+            IReadOnlyList<GlobalSystemMediaTransportControlsSession> sessions,
+            GlobalSystemMediaTransportControlsSession? systemCurrent,
+            GlobalSystemMediaTransportControlsSession? stickyCurrent,
+            GlobalSystemMediaTransportControlsSession? excludeSession)
         {
-            GlobalSystemMediaTransportControlsSession? session;
-            lock (_lock)
+            var validSessions = new List<(GlobalSystemMediaTransportControlsSession Session, GlobalSystemMediaTransportControlsSessionPlaybackInfo Info)>();
+            foreach (var s in sessions)
             {
-                session = _currentSession;
+                if (excludeSession != null && ReferenceEquals(s, excludeSession)) continue;
+                try
+                {
+                    var pi = s.GetPlaybackInfo();
+                    if (pi != null &&
+                        pi.PlaybackStatus != GlobalSystemMediaTransportControlsSessionPlaybackStatus.Closed &&
+                        pi.PlaybackStatus != GlobalSystemMediaTransportControlsSessionPlaybackStatus.Stopped)
+                    {
+                        validSessions.Add((s, pi));
+                    }
+                }
+                catch { }
             }
 
-            if (session == null)
+            if (validSessions.Count == 0) return null;
+
+            var playing = validSessions
+                .Where(x => x.Info.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing)
+                .ToList();
+
+            if (playing.Count >= 2)
             {
-                var fallback = FindFallbackSession(null);
-                if (fallback != null)
+                var audioPeaks = QueryActiveAudioProcessPeaks();
+                if (audioPeaks.Count > 0)
                 {
-                    lock (_lock)
+                    int bestTier = 0;
+                    var scored = new List<(GlobalSystemMediaTransportControlsSession Session, int Tier, float Peak)>(playing.Count);
+                    foreach (var p in playing)
                     {
-                        _currentSession = fallback;
-                        SubscribeToSession(_currentSession);
+                        int tier = GetSessionAudioTier(p.Session, audioPeaks, out float peak);
+                        if (tier > bestTier) bestTier = tier;
+                        scored.Add((p.Session, tier, peak));
                     }
-                    await RefreshTrackInfoAsync();
-                    return;
+
+                    if (bestTier > 0)
+                    {
+                        var topTier = scored.Where(x => x.Tier == bestTier).ToList();
+                        if (stickyCurrent != null && topTier.Any(x => ReferenceEquals(x.Session, stickyCurrent)))
+                            return stickyCurrent;
+                        if (systemCurrent != null && topTier.Any(x => ReferenceEquals(x.Session, systemCurrent)))
+                            return systemCurrent;
+                        return topTier.OrderByDescending(x => x.Peak).First().Session;
+                    }
+                }
+            }
+
+            if (playing.Count > 0)
+            {
+                if (stickyCurrent != null && playing.Any(x => ReferenceEquals(x.Session, stickyCurrent)))
+                {
+                    if (systemCurrent == null ||
+                        !playing.Any(x => ReferenceEquals(x.Session, systemCurrent)) ||
+                        string.Equals(systemCurrent.SourceAppUserModelId, stickyCurrent.SourceAppUserModelId, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return stickyCurrent;
+                    }
                 }
 
-                _lockedPlayingTrack = null;
-                ApplyTrackInfo(MediaTrackInfo.Empty);
-                return;
+                if (systemCurrent != null && playing.Any(x => ReferenceEquals(x.Session, systemCurrent)))
+                    return systemCurrent;
+
+                return playing[0].Session;
             }
 
+            // All sessions are paused/changing: preserve current tracked session to avoid bouncing to a silent mirror app
+            if (stickyCurrent != null && validSessions.Any(x => ReferenceEquals(x.Session, stickyCurrent)))
+                return stickyCurrent;
+
+            if (systemCurrent != null && validSessions.Any(x => ReferenceEquals(x.Session, systemCurrent)))
+                return systemCurrent;
+
+            return validSessions[0].Session;
+        }
+
+        private static Dictionary<string, float> QueryActiveAudioProcessPeaks()
+        {
+            var result = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
+            var pidNameCache = new Dictionary<int, string>();
             try
             {
-                var playbackInfo = session.GetPlaybackInfo();
-
-                // If playback is closed or stopped, check for a fallback active/paused session first before declaring Empty!
-                if (playbackInfo == null ||
-                    playbackInfo.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Closed ||
-                    playbackInfo.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Stopped)
+                using var enumerator = new MMDeviceEnumerator();
+                var devices = enumerator.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active);
+                foreach (var device in devices)
                 {
-                    var fallback = FindFallbackSession(session);
-                    if (fallback != null)
+                    using (device)
                     {
-                        lock (_lock)
+                        SessionCollection? audioSessions = null;
+                        try
                         {
-                            UnsubscribeFromSession(session);
-                            _currentSession = fallback;
-                            SubscribeToSession(_currentSession);
+                            audioSessions = device.AudioSessionManager?.Sessions;
                         }
-                        await RefreshTrackInfoAsync();
-                        return;
-                    }
+                        catch { }
 
-                    lock (_lock)
-                    {
-                        if (_currentSession == session)
+                        if (audioSessions == null) continue;
+
+                        int count = audioSessions.Count;
+                        for (int i = 0; i < count; i++)
                         {
-                            UnsubscribeFromSession(session);
-                            _currentSession = null;
+                            AudioSessionControl? ctrl = null;
+                            try
+                            {
+                                ctrl = audioSessions[i];
+                                if (ctrl == null || ctrl.State != AudioSessionState.AudioSessionStateActive) continue;
+
+                                int pid = (int)ctrl.GetProcessID;
+                                if (pid <= 0) continue;
+
+                                if (!pidNameCache.TryGetValue(pid, out string? procName))
+                                {
+                                    try
+                                    {
+                                        using var proc = Process.GetProcessById(pid);
+                                        procName = proc.ProcessName;
+                                    }
+                                    catch
+                                    {
+                                        procName = string.Empty;
+                                    }
+                                    pidNameCache[pid] = procName;
+                                }
+
+                                if (string.IsNullOrWhiteSpace(procName)) continue;
+
+                                float peak = 0f;
+                                try { peak = ctrl.AudioMeterInformation?.MasterPeakValue ?? 0f; } catch { }
+
+                                if (!result.TryGetValue(procName, out float existingPeak) || peak > existingPeak)
+                                {
+                                    result[procName] = peak;
+                                }
+                            }
+                            catch { }
+                            finally
+                            {
+                                try { ctrl?.Dispose(); } catch { }
+                            }
                         }
                     }
-                    _lockedPlayingTrack = null;
-                    ApplyTrackInfo(MediaTrackInfo.Empty);
-                    return;
                 }
-
-                bool isPlaying = playbackInfo.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
-
-                GlobalSystemMediaTransportControlsSessionMediaProperties? props = null;
-                try
-                {
-                    props = await session.TryGetMediaPropertiesAsync();
-                }
-                catch (Exception ex)
-                {
-                    Log.Debug(ex, "Failed to get media properties from session");
-                }
-
-                if (props == null || (string.IsNullOrWhiteSpace(props.Title) && string.IsNullOrWhiteSpace(props.Artist)))
-                {
-                    var fallback = FindFallbackSession(session);
-                    if (fallback != null)
-                    {
-                        lock (_lock)
-                        {
-                            UnsubscribeFromSession(session);
-                            _currentSession = fallback;
-                            SubscribeToSession(_currentSession);
-                        }
-                        await RefreshTrackInfoAsync();
-                        return;
-                    }
-
-                    // Keep _currentSession subscribed when session is still open/playing/paused
-                    // so MediaPropertiesChanged fires once metadata arrives.
-                    _lockedPlayingTrack = null;
-                    ApplyTrackInfo(MediaTrackInfo.Empty);
-                    return;
-                }
-
-                // Fallback: if Title is empty even though playbackInfo was valid, check fallback
-
-                GlobalSystemMediaTransportControlsSessionTimelineProperties? timeline = null;
-                try
-                {
-                    timeline = session.GetTimelineProperties();
-                }
-                catch (Exception ex)
-                {
-                    Log.Debug(ex, "Failed to get timeline properties from session");
-                }
-
-                var startTime = timeline?.StartTime ?? TimeSpan.Zero;
-                var endTime = timeline?.EndTime ?? TimeSpan.Zero;
-                var dur = endTime > startTime ? endTime - startTime : TimeSpan.Zero;
-
-                var pos = timeline?.Position ?? TimeSpan.Zero;
-                if (pos > TimeSpan.Zero && startTime > TimeSpan.Zero && pos >= startTime)
-                {
-                    pos -= startTime;
-                }
-
-                // GSMTC reports Position at the instant LastUpdatedTime occurred.
-                // When actively playing, calculate current position by adding elapsed time since LastUpdatedTime.
-                if (timeline != null && isPlaying && timeline.LastUpdatedTime > DateTimeOffset.MinValue && timeline.LastUpdatedTime.Year >= 2020)
-                {
-                    var elapsed = DateTimeOffset.UtcNow - timeline.LastUpdatedTime;
-                    if (elapsed > TimeSpan.Zero && elapsed < TimeSpan.FromHours(24))
-                    {
-                        pos += elapsed;
-                    }
-                }
-
-                if (dur > TimeSpan.Zero && pos > dur)
-                {
-                    pos = dur;
-                }
-                else if (pos < TimeSpan.Zero)
-                {
-                    pos = TimeSpan.Zero;
-                }
-
-                var newTrack = new MediaTrackInfo
-                {
-                    Title = props.Title,
-                    Artist = props.Artist,
-                    Thumbnail = null, // Will load below if accepted
-                    IsPlaying = isPlaying,
-                    Position = pos,
-                    Duration = dur > TimeSpan.Zero ? dur : TimeSpan.Zero,
-                    HasMedia = !string.IsNullOrWhiteSpace(props.Title),
-                    SourceAppId = session.SourceAppUserModelId ?? string.Empty
-                };
-
-                // === YOUTUBE HOVER PREVIEW DETECTION ===
-                // If a YouTube video is currently actively playing with a confirmed duration,
-                // and a title change arrives that shares the EXACT same duration and is already mid-track,
-                // it is mathematically guaranteed to be an inline thumbnail hover preview.
-                if (IsLikelyYouTubeHoverPreview(newTrack))
-                {
-                    return;
-                }
-
-                _userRequestedSkip = false;
-
-                // Load thumbnail for verified track
-                ImageSource? thumbnail = null;
-                if (props.Thumbnail != null)
-                {
-                    try
-                    {
-                        using var stream = await props.Thumbnail.OpenReadAsync();
-                        using var netStream = stream.AsStreamForRead();
-                        using var memStream = new MemoryStream();
-                        await netStream.CopyToAsync(memStream);
-                        memStream.Position = 0;
-
-                        var bitmap = new BitmapImage();
-                        bitmap.BeginInit();
-                        bitmap.CacheOption = BitmapCacheOption.OnLoad;
-                        bitmap.DecodePixelWidth = 200;
-                        bitmap.StreamSource = memStream;
-                        bitmap.EndInit();
-                        bitmap.Freeze();
-                        thumbnail = bitmap;
-                    }
-                    catch (Exception ex)
-                    {
-                        Log.Debug(ex, "Failed to decode media thumbnail stream");
-                    }
-                }
-                newTrack.Thumbnail = thumbnail;
-
-                // Re-anchor playback position right before applying to eliminate any latency
-                // introduced by asynchronous thumbnail stream loading and image decoding.
-                if (timeline != null && isPlaying && timeline.LastUpdatedTime > DateTimeOffset.MinValue && timeline.LastUpdatedTime.Year >= 2020)
-                {
-                    var freshElapsed = DateTimeOffset.UtcNow - timeline.LastUpdatedTime;
-                    if (freshElapsed > TimeSpan.Zero && freshElapsed < TimeSpan.FromHours(24))
-                    {
-                        var freshPos = timeline.Position;
-                        if (freshPos > TimeSpan.Zero && startTime > TimeSpan.Zero && freshPos >= startTime)
-                        {
-                            freshPos -= startTime;
-                        }
-                        freshPos += freshElapsed;
-                        if (dur > TimeSpan.Zero && freshPos > dur) freshPos = dur;
-                        else if (freshPos < TimeSpan.Zero) freshPos = TimeSpan.Zero;
-                        newTrack.Position = freshPos;
-                    }
-                }
-
-                // Update locked playing track reference
-                if (newTrack.HasMedia && newTrack.Duration > TimeSpan.FromSeconds(5))
-                {
-                    _lockedPlayingTrack = newTrack;
-                }
-                else if (!newTrack.HasMedia)
-                {
-                    _lockedPlayingTrack = null;
-                }
-
-                ApplyTrackInfo(newTrack);
             }
             catch (Exception ex)
             {
-                Log.Error(ex, "Error refreshing track info from SMTC");
+                Log.Debug(ex, "Failed to query WASAPI active audio sessions");
             }
+            return result;
+        }
+
+        private static int GetSessionAudioTier(GlobalSystemMediaTransportControlsSession session, IReadOnlyDictionary<string, float> audioPeaks, out float matchedPeak)
+        {
+            matchedPeak = 0f;
+            string appId;
+            try { appId = session.SourceAppUserModelId ?? string.Empty; }
+            catch { return 0; }
+
+            if (string.IsNullOrWhiteSpace(appId)) return 0;
+
+            string candidate = appId;
+            int bangIdx = candidate.IndexOf('!');
+            if (bangIdx >= 0 && bangIdx + 1 < candidate.Length)
+            {
+                candidate = candidate[(bangIdx + 1)..];
+            }
+
+            string stem = Path.GetFileNameWithoutExtension(candidate).Trim();
+            if (!string.IsNullOrEmpty(stem) && audioPeaks.TryGetValue(stem, out matchedPeak))
+            {
+                return matchedPeak > 0.0002f ? 3 : 2;
+            }
+
+            string lowerAppId = appId.ToLowerInvariant();
+            foreach (var kv in audioPeaks)
+            {
+                if (kv.Key.Length < 4) continue;
+                string procLower = kv.Key.ToLowerInvariant();
+                // UWP AUMID package check (e.g. SpotifyAB.SpotifyMusic_...!Spotify -> spotify, AppleInc.AppleMusic -> applemusic)
+                if (lowerAppId.StartsWith(procLower, StringComparison.Ordinal) ||
+                    lowerAppId.Contains("." + procLower, StringComparison.Ordinal) ||
+                    lowerAppId.Contains("!" + procLower, StringComparison.Ordinal))
+                {
+                    matchedPeak = kv.Value;
+                    return matchedPeak > 0.0002f ? 3 : 2;
+                }
+            }
+
+            return 0;
+        }
+
+        public async Task RefreshTrackInfoAsync()
+        {
+            if (_isDisposed) return;
+            await _smtcGate.WaitAsync();
+            try
+            {
+                if (_isDisposed) return;
+                await RefreshTrackInfoCoreAsync();
+            }
+            finally
+            {
+                _smtcGate.Release();
+            }
+        }
+
+        private async Task RefreshTrackInfoCoreAsync()
+        {
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                if (_isDisposed) return;
+
+                GlobalSystemMediaTransportControlsSession? session;
+                lock (_lock)
+                {
+                    session = _currentSession;
+                }
+
+                if (session == null)
+                {
+                    var fallback = FindFallbackSession(null);
+                    if (fallback != null)
+                    {
+                        lock (_lock)
+                        {
+                            _currentSession = fallback;
+                            SubscribeToSession(_currentSession);
+                        }
+                        continue;
+                    }
+
+                    ResetSessionTrackingState();
+                    _lockedPlayingTrack = null;
+                    ApplyTrackInfo(MediaTrackInfo.Empty);
+                    return;
+                }
+
+                try
+                {
+                    var playbackInfo = session.GetPlaybackInfo();
+
+                    // If playback is closed or stopped, check for a fallback active/paused session first before declaring Empty!
+                    if (playbackInfo == null ||
+                        playbackInfo.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Closed ||
+                        playbackInfo.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Stopped)
+                    {
+                        var fallback = FindFallbackSession(session);
+                        if (fallback != null)
+                        {
+                            lock (_lock)
+                            {
+                                UnsubscribeFromSession(session);
+                                _currentSession = fallback;
+                                SubscribeToSession(_currentSession);
+                            }
+                            continue;
+                        }
+
+                        lock (_lock)
+                        {
+                            if (_currentSession == session)
+                            {
+                                UnsubscribeFromSession(session);
+                                _currentSession = null;
+                            }
+                        }
+                        ResetSessionTrackingState();
+                        _lockedPlayingTrack = null;
+                        ApplyTrackInfo(MediaTrackInfo.Empty);
+                        return;
+                    }
+
+                    GlobalSystemMediaTransportControlsSessionMediaProperties? props = null;
+                    try
+                    {
+                        props = await session.TryGetMediaPropertiesAsync();
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.Debug(ex, "Failed to get media properties from session");
+                    }
+
+                    if (_isDisposed) return;
+                    lock (_lock)
+                    {
+                        if (_currentSession != session) return;
+                    }
+
+                    if (props == null || (string.IsNullOrWhiteSpace(props.Title) && string.IsNullOrWhiteSpace(props.Artist)))
+                    {
+                        var fallback = FindFallbackSession(session);
+                        if (fallback != null)
+                        {
+                            lock (_lock)
+                            {
+                                UnsubscribeFromSession(session);
+                                _currentSession = fallback;
+                                SubscribeToSession(_currentSession);
+                            }
+                            continue;
+                        }
+
+                        // Keep _currentSession subscribed when session is still open/playing/paused
+                        // so MediaPropertiesChanged fires once metadata arrives.
+                        _lockedPlayingTrack = null;
+                        ApplyTrackInfo(MediaTrackInfo.Empty);
+                        return;
+                    }
+
+                    // Snapshot PlaybackInfo and TimelineProperties coherently after async property read
+                    try { playbackInfo = session.GetPlaybackInfo() ?? playbackInfo; } catch { }
+                    if (playbackInfo == null ||
+                        playbackInfo.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Closed ||
+                        playbackInfo.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Stopped)
+                    {
+                        continue;
+                    }
+
+                    if (!ReferenceEquals(session, _lastTrackedSession))
+                    {
+                        ResetSessionTrackingState(session);
+                    }
+
+                    bool isPlaying = playbackInfo.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+                    double playbackRate = (playbackInfo.PlaybackRate is > 0.05 and <= 8.0) ? playbackInfo.PlaybackRate.Value : 1.0;
+
+                    GlobalSystemMediaTransportControlsSessionTimelineProperties? timeline = null;
+                    try
+                    {
+                        timeline = session.GetTimelineProperties();
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.Debug(ex, "Failed to get timeline properties from session");
+                    }
+
+                    var startTime = timeline?.StartTime ?? TimeSpan.Zero;
+                    var endTime = timeline?.EndTime ?? TimeSpan.Zero;
+                    var dur = endTime > startTime ? endTime - startTime : TimeSpan.Zero;
+
+                    string title = props.Title ?? string.Empty;
+                    string artist = props.Artist ?? string.Empty;
+
+                    // Guard against SMTC torn track transitions where TimelineProperties updates to the next song's
+                    // duration moments before MediaProperties updates Title/Artist.
+                    bool sameTitleArtist = CurrentTrack.HasMedia &&
+                        string.Equals(CurrentTrack.Title, title, StringComparison.OrdinalIgnoreCase) &&
+                        string.Equals(CurrentTrack.Artist, artist, StringComparison.OrdinalIgnoreCase);
+
+                    if (sameTitleArtist &&
+                        CurrentTrack.Duration > TimeSpan.FromSeconds(5) &&
+                        dur > TimeSpan.FromSeconds(5) &&
+                        Math.Abs((dur - CurrentTrack.Duration).TotalSeconds) > 2.5 &&
+                        _tornTransitionDeferCount < 2)
+                    {
+                        _tornTransitionDeferCount++;
+                        ScheduleDeferredRefresh(120);
+                        return;
+                    }
+                    _tornTransitionDeferCount = 0;
+
+                    UpdatePauseResumeAnchor(isPlaying, timeline);
+                    var pos = ComputeAdjustedPosition(timeline, dur, startTime, isPlaying, playbackRate, out bool usedResumeFallback);
+
+                    string appId = session.SourceAppUserModelId ?? string.Empty;
+                    var newTrack = new MediaTrackInfo
+                    {
+                        Title = title,
+                        Artist = artist,
+                        Thumbnail = null, // Will load/reuse below if accepted
+                        IsPlaying = isPlaying,
+                        PlaybackRate = playbackRate,
+                        Position = pos,
+                        Duration = dur > TimeSpan.Zero ? dur : TimeSpan.Zero,
+                        HasMedia = !string.IsNullOrWhiteSpace(title),
+                        SourceAppId = appId
+                    };
+
+                    // === YOUTUBE HOVER PREVIEW DETECTION ===
+                    if (IsLikelyYouTubeHoverPreview(newTrack))
+                    {
+                        return;
+                    }
+
+                    _userRequestedSkip = false;
+
+                    string thumbKey = $"{appId}|{title}|{artist}|{(int)newTrack.Duration.TotalSeconds}";
+                    if (string.Equals(thumbKey, _cachedThumbnailKey, StringComparison.Ordinal) &&
+                        (_cachedThumbnail != null || props.Thumbnail == null))
+                    {
+                        newTrack.Thumbnail = _cachedThumbnail;
+                    }
+                    else
+                    {
+                        ImageSource? thumbnail = null;
+                        if (props.Thumbnail != null)
+                        {
+                            try
+                            {
+                                using var stream = await props.Thumbnail.OpenReadAsync();
+                                using var netStream = stream.AsStreamForRead();
+                                using var memStream = new MemoryStream();
+                                await netStream.CopyToAsync(memStream);
+                                memStream.Position = 0;
+
+                                var bitmap = new BitmapImage();
+                                bitmap.BeginInit();
+                                bitmap.CacheOption = BitmapCacheOption.OnLoad;
+                                bitmap.DecodePixelWidth = 200;
+                                bitmap.StreamSource = memStream;
+                                bitmap.EndInit();
+                                bitmap.Freeze();
+                                thumbnail = bitmap;
+                            }
+                            catch (Exception ex)
+                            {
+                                Log.Debug(ex, "Failed to decode media thumbnail stream");
+                            }
+                        }
+
+                        if (_isDisposed) return;
+                        lock (_lock)
+                        {
+                            if (_currentSession != session) return;
+                        }
+
+                        _cachedThumbnailKey = thumbKey;
+                        _cachedThumbnail = thumbnail;
+                        newTrack.Thumbnail = thumbnail;
+
+                        // Re-snapshot PlaybackInfo and TimelineProperties after async thumbnail decode
+                        try
+                        {
+                            var postInfo = session.GetPlaybackInfo();
+                            var postTimeline = session.GetTimelineProperties();
+                            if (postInfo != null &&
+                                postInfo.PlaybackStatus != GlobalSystemMediaTransportControlsSessionPlaybackStatus.Closed &&
+                                postInfo.PlaybackStatus != GlobalSystemMediaTransportControlsSessionPlaybackStatus.Stopped)
+                            {
+                                isPlaying = postInfo.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+                                playbackRate = (postInfo.PlaybackRate is > 0.05 and <= 8.0) ? postInfo.PlaybackRate.Value : 1.0;
+                                newTrack.IsPlaying = isPlaying;
+                                newTrack.PlaybackRate = playbackRate;
+                            }
+                            if (postTimeline != null)
+                            {
+                                startTime = postTimeline.StartTime;
+                                endTime = postTimeline.EndTime;
+                                dur = endTime > startTime ? endTime - startTime : TimeSpan.Zero;
+                                newTrack.Duration = dur > TimeSpan.Zero ? dur : TimeSpan.Zero;
+                                UpdatePauseResumeAnchor(isPlaying, postTimeline);
+                                newTrack.Position = ComputeAdjustedPosition(postTimeline, dur, startTime, isPlaying, playbackRate, out usedResumeFallback);
+                            }
+                        }
+                        catch { }
+                    }
+
+                    // If a new track started with timeline position still pinned at the previous track's end, schedule a fast re-check
+                    if (!sameTitleArtist && isPlaying && newTrack.Duration > TimeSpan.FromSeconds(10) &&
+                        newTrack.Position >= newTrack.Duration - TimeSpan.FromMilliseconds(500))
+                    {
+                        ScheduleDeferredRefresh(120);
+                    }
+                    else if (usedResumeFallback)
+                    {
+                        ScheduleDeferredRefresh(150);
+                    }
+
+                    // Update locked playing track reference
+                    if (newTrack.HasMedia && newTrack.Duration > TimeSpan.FromSeconds(5))
+                    {
+                        _lockedPlayingTrack = newTrack;
+                    }
+                    else if (!newTrack.HasMedia)
+                    {
+                        _lockedPlayingTrack = null;
+                    }
+
+                    ApplyTrackInfo(newTrack);
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    Log.Error(ex, "Error refreshing track info from SMTC");
+                    return;
+                }
+            }
+        }
+
+        private void ResetSessionTrackingState(GlobalSystemMediaTransportControlsSession? session = null)
+        {
+            _lastTrackedSession = session;
+            _lastObservedWasPlaying = null;
+            _lastPausedTimelineUpdatedTime = DateTimeOffset.MinValue;
+            _lastPlayingTransitionUtc = DateTimeOffset.MinValue;
+            _tornTransitionDeferCount = 0;
+        }
+
+        private void UpdatePauseResumeAnchor(bool isPlaying, GlobalSystemMediaTransportControlsSessionTimelineProperties? timeline)
+        {
+            if (!isPlaying)
+            {
+                _lastObservedWasPlaying = false;
+                if (timeline != null &&
+                    timeline.LastUpdatedTime > DateTimeOffset.MinValue &&
+                    timeline.LastUpdatedTime.Year >= 2020 &&
+                    timeline.LastUpdatedTime > _lastPausedTimelineUpdatedTime)
+                {
+                    _lastPausedTimelineUpdatedTime = timeline.LastUpdatedTime;
+                }
+            }
+            else
+            {
+                if (_lastObservedWasPlaying == false)
+                {
+                    _lastPlayingTransitionUtc = DateTimeOffset.UtcNow;
+                }
+                _lastObservedWasPlaying = true;
+            }
+        }
+
+        private TimeSpan ComputeAdjustedPosition(
+            GlobalSystemMediaTransportControlsSessionTimelineProperties? timeline,
+            TimeSpan dur,
+            TimeSpan startTime,
+            bool isPlaying,
+            double playbackRate,
+            out bool usedResumeFallback)
+        {
+            usedResumeFallback = false;
+            var pos = timeline?.Position ?? TimeSpan.Zero;
+            if (pos > TimeSpan.Zero && startTime > TimeSpan.Zero && pos >= startTime)
+            {
+                pos -= startTime;
+            }
+
+            if (timeline != null && isPlaying &&
+                timeline.LastUpdatedTime > DateTimeOffset.MinValue &&
+                timeline.LastUpdatedTime.Year >= 2020)
+            {
+                // Guard against PlaybackInfoChanged(Playing) firing with a stale LastUpdatedTime frozen during Pause
+                if (_lastPausedTimelineUpdatedTime > DateTimeOffset.MinValue &&
+                    timeline.LastUpdatedTime <= _lastPausedTimelineUpdatedTime &&
+                    _lastPlayingTransitionUtc > DateTimeOffset.MinValue)
+                {
+                    var sinceResume = DateTimeOffset.UtcNow - _lastPlayingTransitionUtc;
+                    if (sinceResume > TimeSpan.Zero && sinceResume < TimeSpan.FromMinutes(5))
+                    {
+                        pos += TimeSpan.FromTicks((long)(sinceResume.Ticks * playbackRate));
+                    }
+                    usedResumeFallback = true;
+                }
+                else
+                {
+                    var rawElapsed = DateTimeOffset.UtcNow - timeline.LastUpdatedTime;
+                    if (rawElapsed > TimeSpan.Zero && rawElapsed < TimeSpan.FromHours(12))
+                    {
+                        pos += TimeSpan.FromTicks((long)(rawElapsed.Ticks * playbackRate));
+                    }
+                }
+            }
+
+            if (pos < TimeSpan.Zero) pos = TimeSpan.Zero;
+            if (dur > TimeSpan.Zero && pos > dur) pos = dur;
+            return pos;
         }
 
         private bool IsLikelyYouTubeHoverPreview(MediaTrackInfo candidate)
@@ -507,13 +973,34 @@ namespace NotchWin.Services
 
         private void ApplyTrackInfo(MediaTrackInfo track)
         {
+            if (_isDisposed) return;
+
+            // Suppress duplicate paused updates when nothing meaningful changed
+            if (_lastAppliedTrack != null &&
+                !track.IsPlaying &&
+                !_lastAppliedTrack.IsPlaying &&
+                track.HasMedia == _lastAppliedTrack.HasMedia &&
+                string.Equals(track.Title, _lastAppliedTrack.Title, StringComparison.Ordinal) &&
+                string.Equals(track.Artist, _lastAppliedTrack.Artist, StringComparison.Ordinal) &&
+                string.Equals(track.SourceAppId, _lastAppliedTrack.SourceAppId, StringComparison.Ordinal) &&
+                Math.Abs((track.Duration - _lastAppliedTrack.Duration).TotalMilliseconds) < 50 &&
+                Math.Abs((track.Position - _lastAppliedTrack.Position).TotalMilliseconds) < 50)
+            {
+                UpdateResyncTimerState(false);
+                return;
+            }
+
+            _lastAppliedTrack = track;
             CurrentTrack = track;
-            string logKey = $"{track.Title}|{track.Artist}|{track.IsPlaying}|{(int)track.Duration.TotalSeconds}";
+            Interlocked.Exchange(ref _lastCommitTicksUtc, Environment.TickCount64);
+            UpdateResyncTimerState(track.HasMedia && track.IsPlaying);
+
+            string logKey = $"{track.SourceAppId}|{track.Title}|{track.Artist}|{track.IsPlaying}|{(int)track.Duration.TotalSeconds}";
             if (!string.Equals(logKey, _lastLoggedTrackKey, StringComparison.Ordinal))
             {
                 _lastLoggedTrackKey = logKey;
-                Log.Information("Media Track Applied: '{Title}' by '{Artist}' (IsPlaying={IsPlaying}, Position={Position}, Duration={Duration})",
-                    track.Title, track.Artist, track.IsPlaying, track.Position, track.Duration);
+                Log.Information("Media Track Applied [{AppId}]: '{Title}' by '{Artist}' (IsPlaying={IsPlaying}, Rate={Rate:F2}, Position={Position}, Duration={Duration})",
+                    track.SourceAppId, track.Title, track.Artist, track.IsPlaying, track.PlaybackRate, track.Position, track.Duration);
             }
             else
             {
@@ -655,7 +1142,11 @@ namespace NotchWin.Services
             {
                 try
                 {
-                    await session.TryChangePlaybackPositionAsync(position.Ticks);
+                    var timeline = session.GetTimelineProperties();
+                    var startTime = timeline?.StartTime ?? TimeSpan.Zero;
+                    var requested = startTime > TimeSpan.Zero ? startTime + position : position;
+                    await session.TryChangePlaybackPositionAsync(requested.Ticks);
+                    ScheduleDeferredRefresh(250);
                 }
                 catch (Exception ex)
                 {
@@ -670,6 +1161,11 @@ namespace NotchWin.Services
             _isDisposed = true;
 
             _lockedPlayingTrack = null;
+
+            try { _resyncTimer?.Dispose(); } catch { }
+            _resyncTimer = null;
+            try { _deferredRefreshTimer?.Dispose(); } catch { }
+            _deferredRefreshTimer = null;
 
             lock (_lock)
             {

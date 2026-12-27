@@ -2,8 +2,8 @@
 ; Supports Windows 10 (64-bit) and Windows 11 (64-bit)
 
 #define MyAppName "Kuri"
-#define MyAppVersion "1.5"
-#define MyAppVersionInfo "1.5.0.0"
+#define MyAppVersion "1.6"
+#define MyAppVersionInfo "1.6.0.0"
 #define MyAppPublisher "Dynamic Notch Project"
 #define MyAppURL "https://github.com/notchwin"
 #define MyAppExeName "NotchWin.exe"

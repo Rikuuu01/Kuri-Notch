@@ -4,6 +4,27 @@ All notable changes to **Kuri (DynamicNotchWindows)** are documented in this fil
 
 ---
 
+## [v1.6.0] — 2026-12-27
+
+### ✨ New Features & Lyrics Overhaul
+- **2-Line Collapsed Lyrics & Upward Conveyor Animation**:
+  - Collapsed notch now displays **2 lyric lines**: the active sung line on Row 1 and either its synchronized **background vocal** or the **next upcoming lyric line** (skipping instrumental breaks) on Row 2.
+  - Built an independent 3-lane upward conveyor (`Slot A` active + `Sub A` next/background + ghost `Slot B` outgoing) with scale-depth transitions, staggered cascade timing, directional forward/backward seek support, and transition generation tokens so Row 2 glides cleanly into Row 1 without vanishing.
+- **Apple Music-Style Instrumental Interlude Dots (`● ● ●`)**:
+  - Automatically detects long instrumental pauses ($\ge 3.8\text{ s}$ with timed endings / $\ge 4.5\text{ s}$ on standard LRC) and intro gaps when providers omit explicit break lines.
+  - Renders 3 progressively animated countdown dots synchronized with playback progress in both **Expanded** and **Collapsed** modes (with next-line lyric preview in collapsed mode).
+- **Downward Vertical Lyrics Expansion (Standard Width Preserved)**:
+  - Preserves classic horizontal notch widths (`480px` max collapsed lyrics cap, `620px` expanded width, `340px` expanded lyrics pane) and expands the notch **downward only when lyrics are active**:
+    - **Collapsed**: `32px → 42px` vertical height (`CollapsedLyricsContainer` `Height="36"`) while Media collapsed lyrics are displayed.
+    - **Expanded Media**: `248px → 316px` vertical height (`LyricsCanvas Height="182"`, centered 5-line viewport) while expanded lyrics are enabled.
+
+### 🛠️ Accuracy, Sync & Stability Fixes
+- **Precision SMTC Playback & Active Audio Lock**:
+  - Added WASAPI active audio session priority resolution via `MMDeviceEnumerator` when multiple media apps report `Playing`, preventing silent/remote sessions from desynchronizing lyric timestamps.
+  - Serialized SMTC refresh gates, added torn-transition defer protection, artwork thumbnail caching across ticks, paused-to-playing anchor guard, `PlaybackRate` stopwatch scaling, adaptive `1.8s` background resync (idle-disabled when paused), tighter `50–180ms` convergence deadband, and an `800ms` post-seek echo guard.
+
+---
+
 ## [v1.5.0] — 2026-12-25
 
 ### ✨ New Features

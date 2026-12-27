@@ -50,9 +50,32 @@ namespace NotchWin.ViewModels
         [ObservableProperty]
         private double _opacity = 0.55;
 
-        public double Dot1Opacity { get; set; } = 0.35;
-        public double Dot2Opacity { get; set; } = 0.35;
-        public double Dot3Opacity { get; set; } = 0.35;
+        [ObservableProperty]
+        private double _dot1Opacity = 0.30;
+
+        [ObservableProperty]
+        private double _dot2Opacity = 0.30;
+
+        [ObservableProperty]
+        private double _dot3Opacity = 0.30;
+
+        [ObservableProperty]
+        private double _dot1Scale = 0.88;
+
+        [ObservableProperty]
+        private double _dot2Scale = 0.88;
+
+        [ObservableProperty]
+        private double _dot3Scale = 0.88;
+
+        [ObservableProperty]
+        private double _dot1OffsetY;
+
+        [ObservableProperty]
+        private double _dot2OffsetY;
+
+        [ObservableProperty]
+        private double _dot3OffsetY;
 
         public LyricsLineViewModel() { }
 
@@ -101,6 +124,23 @@ namespace NotchWin.ViewModels
         public void SetActive(bool active, bool karaokeFill = false)
         {
             IsActive = active;
+            if (IsInterlude)
+            {
+                if (!active)
+                {
+                    Dot1Opacity = 0.28;
+                    Dot2Opacity = 0.28;
+                    Dot3Opacity = 0.28;
+                    Dot1Scale = 0.85;
+                    Dot2Scale = 0.85;
+                    Dot3Scale = 0.85;
+                    Dot1OffsetY = 0.0;
+                    Dot2OffsetY = 0.0;
+                    Dot3OffsetY = 0.0;
+                }
+                Opacity = active ? 1.0 : 0.45;
+                return;
+            }
             if (active)
             {
                 FontSize = _activeFontSize;
@@ -123,6 +163,50 @@ namespace NotchWin.ViewModels
 
         public void UpdateCountdown(double remainingSec)
         {
+            double p = Math.Clamp(1.0 - (remainingSec / 4.5), 0.0, 1.0);
+            ApplyInterludeDotsState(p, Math.Max(0.0, 4.5 - remainingSec));
+        }
+
+        public bool UpdateCountdown(TimeSpan currentPos, TimeSpan interludeEnd)
+        {
+            double totalSec = Math.Max(1.0, (interludeEnd - Time).TotalSeconds);
+            double elapsedSec = Math.Max(0.0, (currentPos - Time).TotalSeconds);
+            double p = Math.Clamp(elapsedSec / totalSec, 0.0, 1.0);
+            return ApplyInterludeDotsState(p, elapsedSec);
+        }
+
+        private bool ApplyInterludeDotsState(double progress, double elapsedSec)
+        {
+            bool changed = false;
+
+            ComputeDotMetrics(progress, elapsedSec, 0, out double o1, out double s1, out double y1);
+            ComputeDotMetrics(progress, elapsedSec, 1, out double o2, out double s2, out double y2);
+            ComputeDotMetrics(progress, elapsedSec, 2, out double o3, out double s3, out double y3);
+
+            if (Math.Abs(Dot1Opacity - o1) > 0.008) { Dot1Opacity = o1; changed = true; }
+            if (Math.Abs(Dot2Opacity - o2) > 0.008) { Dot2Opacity = o2; changed = true; }
+            if (Math.Abs(Dot3Opacity - o3) > 0.008) { Dot3Opacity = o3; changed = true; }
+
+            if (Math.Abs(Dot1Scale - s1) > 0.006) { Dot1Scale = s1; changed = true; }
+            if (Math.Abs(Dot2Scale - s2) > 0.006) { Dot2Scale = s2; changed = true; }
+            if (Math.Abs(Dot3Scale - s3) > 0.006) { Dot3Scale = s3; changed = true; }
+
+            if (Math.Abs(Dot1OffsetY - y1) > 0.02) { Dot1OffsetY = y1; changed = true; }
+            if (Math.Abs(Dot2OffsetY - y2) > 0.02) { Dot2OffsetY = y2; changed = true; }
+            if (Math.Abs(Dot3OffsetY - y3) > 0.02) { Dot3OffsetY = y3; changed = true; }
+
+            return changed;
+        }
+
+        private static void ComputeDotMetrics(double progress, double elapsedSec, int dotIdx, out double opacity, out double scale, out double offsetY)
+        {
+            double segStart = dotIdx / 3.0;
+            double segFill = Math.Clamp((progress - segStart) * 3.0, 0.0, 1.0);
+            double wave = 0.5 + 0.5 * Math.Sin((elapsedSec * 2.4) - (dotIdx * 0.9));
+
+            opacity = Math.Clamp(0.30 + 0.68 * Math.Max(segFill, 0.36 * wave * (1.0 - segFill)), 0.25, 1.0);
+            scale = 0.86 + 0.22 * Math.Max(segFill * 0.65, wave * (1.0 - 0.35 * segFill));
+            offsetY = -1.7 * wave * (1.0 - 0.35 * segFill);
         }
     }
 }

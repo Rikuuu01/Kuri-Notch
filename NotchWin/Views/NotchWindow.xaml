@@ -872,13 +872,13 @@
             </TransformGroup>
           </UIElement.RenderTransform>
           <Grid.RowDefinitions>
-            <RowDefinition Height="32" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
           </Grid.RowDefinitions>
           <Grid.ColumnDefinitions>
             <ColumnDefinition Width="*" />
           </Grid.ColumnDefinitions>
-          <Grid x:Name="CollapsedWidgetsContainer" Grid.Row="0" Grid.Column="0" Height="32" VerticalAlignment="Top" Margin="{Binding CollapsedWidgetsMargin}">
+          <Grid x:Name="CollapsedWidgetsContainer" Grid.Row="0" Grid.Column="0" Height="{Binding CollapsedWidgetRowHeight}" VerticalAlignment="Top" Margin="{Binding CollapsedWidgetsMargin}">
             <Grid x:Name="CollapsedNormalWidgetsHost" RenderTransformOrigin="0.5, 0.5">
               <Grid.RenderTransform>
                 <TransformGroup>
@@ -1018,104 +1018,127 @@
                 <TextBlock Foreground="#94A3B8" FontFamily="Segoe UI Variable Text, Segoe UI, sans-serif" FontSize="9.5" FontWeight="Normal" LineHeight="11" LineStackingStrategy="BlockLineHeight" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,-1.5,0,0" Text="{Binding Media.DisplayArtist}" Visibility="{Binding Media.HasArtist, Converter={StaticResource BoolToVis}}" />
               </StackPanel>
               <Grid x:Name="MediaCollapsedLyricsHost" Grid.Column="1" Margin="6,0,7,0" VerticalAlignment="Center" Visibility="Collapsed" Opacity="0" IsHitTestVisible="False">
-                <Grid Name="CollapsedLyricsContainer" Height="26" ClipToBounds="True" VerticalAlignment="Center" TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="ClearType" Visibility="{Binding Media.IsActiveLyricInterlude, Converter={StaticResource InverseBoolToVis}}" IsHitTestVisible="False">
-                  <Grid VerticalAlignment="Center" Height="25">
-                    <Grid Name="CollapsedLyricSlotA" Opacity="1" HorizontalAlignment="Stretch" VerticalAlignment="Center">
+                <Grid Name="CollapsedLyricsContainer" Height="36" ClipToBounds="True" VerticalAlignment="Center" TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="ClearType" Visibility="{Binding Media.IsActiveLyricInterlude, Converter={StaticResource InverseBoolToVis}}" IsHitTestVisible="False">
+                  <Grid VerticalAlignment="Center" Height="36">
+                    <!-- Lane A: Active Primary Lyric (Line 1) -->
+                    <Grid Name="CollapsedLyricSlotA" Height="16" Opacity="1" HorizontalAlignment="Stretch" VerticalAlignment="Top" RenderTransformOrigin="0.5,0.5">
                       <UIElement.RenderTransform>
-                        <TranslateTransform x:Name="CollapsedLyricTransformA" X="0" Y="0" />
+                        <TransformGroup>
+                          <ScaleTransform x:Name="CollapsedLyricScaleA" ScaleX="1" ScaleY="1" />
+                          <TranslateTransform x:Name="CollapsedLyricTransformA" X="0" Y="2" />
+                        </TransformGroup>
                       </UIElement.RenderTransform>
-                      <StackPanel Orientation="Vertical" HorizontalAlignment="Stretch" VerticalAlignment="Center">
-                        <Grid HorizontalAlignment="Stretch">
-                          <TextBlock Name="CollapsedLyricTextA" FontFamily="Segoe UI Variable Text, Segoe UI, sans-serif" FontSize="12" FontWeight="SemiBold" LineHeight="13" LineStackingStrategy="BlockLineHeight" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" TextAlignment="Center" HorizontalAlignment="Stretch" VerticalAlignment="Center">
-                            <FrameworkElement.Style>
-                              <Style TargetType="{x:Type TextBlock}">
-                                <Setter Property="Foreground" Value="#FFFFFF" />
-                                <Style.Triggers>
-                                  <DataTrigger Value="True" Binding="{Binding Media.IsCollapsedKaraokeActive}">
-                                    <Setter Property="Foreground" Value="#94949E" />
-                                  </DataTrigger>
-                                </Style.Triggers>
-                              </Style>
-                            </FrameworkElement.Style>
-                          </TextBlock>
-                          <TextBlock Name="CollapsedLyricOverlayA" Foreground="#FFFFFF" FontFamily="Segoe UI Variable Text, Segoe UI, sans-serif" FontSize="12" FontWeight="SemiBold" LineHeight="13" LineStackingStrategy="BlockLineHeight" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" TextAlignment="Center" HorizontalAlignment="Stretch" VerticalAlignment="Center" IsHitTestVisible="False">
-                            <UIElement.Clip>
-                              <MultiBinding Converter="{StaticResource KaraokeClipConverter}">
-                                <Binding RelativeSource="{RelativeSource Self}" />
-                                <Binding Path="Media.IsCollapsedKaraokeActive" />
-                                <Binding Path="Media.ActiveLyricProgress" />
-                                <Binding Path="Media.LyricsKaraokeEnabled" />
-                                <Binding Path="Media.IsCurrentLyricsUntimed" />
-                              </MultiBinding>
-                            </UIElement.Clip>
-                          </TextBlock>
-                        </Grid>
-                        <Grid Name="CollapsedBgHostA" HorizontalAlignment="Stretch" Margin="0,-0.5,0,0" Visibility="Collapsed">
-                          <TextBlock Name="CollapsedBgLyricTextA" FontFamily="Segoe UI Variable Text, Segoe UI, sans-serif" FontSize="9" FontWeight="SemiBold" Foreground="#7A7A86" LineHeight="10.5" LineStackingStrategy="BlockLineHeight" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" TextAlignment="Center" HorizontalAlignment="Stretch" VerticalAlignment="Center" />
-                          <TextBlock Name="CollapsedBgLyricOverlayA" Foreground="#E4E4E7" FontFamily="Segoe UI Variable Text, Segoe UI, sans-serif" FontSize="9" FontWeight="SemiBold" LineHeight="10.5" LineStackingStrategy="BlockLineHeight" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" TextAlignment="Center" HorizontalAlignment="Stretch" VerticalAlignment="Center" IsHitTestVisible="False">
-                            <UIElement.Clip>
-                              <MultiBinding Converter="{StaticResource KaraokeClipConverter}">
-                                <Binding RelativeSource="{RelativeSource Self}" />
-                                <Binding Path="Media.IsCollapsedKaraokeActive" />
-                                <Binding Path="Media.ActiveBackgroundLyricProgress" />
-                                <Binding Path="Media.LyricsKaraokeEnabled" />
-                                <Binding Path="Media.IsCurrentLyricsUntimed" />
-                              </MultiBinding>
-                            </UIElement.Clip>
-                          </TextBlock>
-                        </Grid>
-                      </StackPanel>
+                      <Grid HorizontalAlignment="Stretch" VerticalAlignment="Center">
+                        <TextBlock Name="CollapsedLyricTextA" FontFamily="Segoe UI Variable Text, Segoe UI, sans-serif" FontSize="12" FontWeight="SemiBold" LineHeight="14" LineStackingStrategy="BlockLineHeight" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" TextAlignment="Center" HorizontalAlignment="Stretch" VerticalAlignment="Center">
+                          <FrameworkElement.Style>
+                            <Style TargetType="{x:Type TextBlock}">
+                              <Setter Property="Foreground" Value="#FFFFFF" />
+                              <Style.Triggers>
+                                <DataTrigger Value="True" Binding="{Binding Media.IsCollapsedKaraokeActive}">
+                                  <Setter Property="Foreground" Value="#94949E" />
+                                </DataTrigger>
+                              </Style.Triggers>
+                            </Style>
+                          </FrameworkElement.Style>
+                        </TextBlock>
+                        <TextBlock Name="CollapsedLyricOverlayA" Foreground="#FFFFFF" FontFamily="Segoe UI Variable Text, Segoe UI, sans-serif" FontSize="12" FontWeight="SemiBold" LineHeight="14" LineStackingStrategy="BlockLineHeight" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" TextAlignment="Center" HorizontalAlignment="Stretch" VerticalAlignment="Center" IsHitTestVisible="False">
+                          <UIElement.Clip>
+                            <MultiBinding Converter="{StaticResource KaraokeClipConverter}">
+                              <Binding RelativeSource="{RelativeSource Self}" />
+                              <Binding Path="Media.IsCollapsedKaraokeActive" />
+                              <Binding Path="Media.ActiveLyricProgress" />
+                              <Binding Path="Media.LyricsKaraokeEnabled" />
+                              <Binding Path="Media.IsCurrentLyricsUntimed" />
+                            </MultiBinding>
+                          </UIElement.Clip>
+                        </TextBlock>
+                      </Grid>
                     </Grid>
-                    <Grid Name="CollapsedLyricSlotB" Opacity="0" HorizontalAlignment="Stretch" VerticalAlignment="Center">
+                    <!-- Sub-Lane A: Next Upcoming Lyric or Background Vocal (Line 2, independent conveyor lane) -->
+                    <Grid Name="CollapsedBgHostA" Height="15" HorizontalAlignment="Stretch" VerticalAlignment="Top" Visibility="Collapsed" RenderTransformOrigin="0.5,0.5">
                       <UIElement.RenderTransform>
-                        <TranslateTransform x:Name="CollapsedLyricTransformB" X="0" Y="16" />
+                        <TransformGroup>
+                          <ScaleTransform x:Name="CollapsedSubScaleA" ScaleX="1" ScaleY="1" />
+                          <TranslateTransform x:Name="CollapsedSubTransformA" X="0" Y="19" />
+                        </TransformGroup>
                       </UIElement.RenderTransform>
-                      <StackPanel Orientation="Vertical" HorizontalAlignment="Stretch" VerticalAlignment="Center">
-                        <Grid HorizontalAlignment="Stretch">
-                          <TextBlock Name="CollapsedLyricTextB" FontFamily="Segoe UI Variable Text, Segoe UI, sans-serif" FontSize="12" FontWeight="SemiBold" LineHeight="13" LineStackingStrategy="BlockLineHeight" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" TextAlignment="Center" HorizontalAlignment="Stretch" VerticalAlignment="Center">
-                            <FrameworkElement.Style>
-                              <Style TargetType="{x:Type TextBlock}">
-                                <Setter Property="Foreground" Value="#FFFFFF" />
-                                <Style.Triggers>
-                                  <DataTrigger Value="True" Binding="{Binding Media.IsCollapsedKaraokeActive}">
-                                    <Setter Property="Foreground" Value="#94949E" />
-                                  </DataTrigger>
-                                </Style.Triggers>
-                              </Style>
-                            </FrameworkElement.Style>
-                          </TextBlock>
-                          <TextBlock Name="CollapsedLyricOverlayB" Foreground="#FFFFFF" FontFamily="Segoe UI Variable Text, Segoe UI, sans-serif" FontSize="12" FontWeight="SemiBold" LineHeight="13" LineStackingStrategy="BlockLineHeight" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" TextAlignment="Center" HorizontalAlignment="Stretch" VerticalAlignment="Center" IsHitTestVisible="False">
-                            <UIElement.Clip>
-                              <MultiBinding Converter="{StaticResource KaraokeClipConverter}">
-                                <Binding RelativeSource="{RelativeSource Self}" />
-                                <Binding Path="Media.IsCollapsedKaraokeActive" />
-                                <Binding Path="Media.ActiveLyricProgress" />
-                                <Binding Path="Media.LyricsKaraokeEnabled" />
-                                <Binding Path="Media.IsCurrentLyricsUntimed" />
-                              </MultiBinding>
-                            </UIElement.Clip>
-                          </TextBlock>
-                        </Grid>
-                        <Grid Name="CollapsedBgHostB" HorizontalAlignment="Stretch" Margin="0,-0.5,0,0" Visibility="Collapsed">
-                          <TextBlock Name="CollapsedBgLyricTextB" FontFamily="Segoe UI Variable Text, Segoe UI, sans-serif" FontSize="9" FontWeight="SemiBold" Foreground="#7A7A86" LineHeight="10.5" LineStackingStrategy="BlockLineHeight" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" TextAlignment="Center" HorizontalAlignment="Stretch" VerticalAlignment="Center" />
-                          <TextBlock Name="CollapsedBgLyricOverlayB" Foreground="#E4E4E7" FontFamily="Segoe UI Variable Text, Segoe UI, sans-serif" FontSize="9" FontWeight="SemiBold" LineHeight="10.5" LineStackingStrategy="BlockLineHeight" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" TextAlignment="Center" HorizontalAlignment="Stretch" VerticalAlignment="Center" IsHitTestVisible="False">
-                            <UIElement.Clip>
-                              <MultiBinding Converter="{StaticResource KaraokeClipConverter}">
-                                <Binding RelativeSource="{RelativeSource Self}" />
-                                <Binding Path="Media.IsCollapsedKaraokeActive" />
-                                <Binding Path="Media.ActiveBackgroundLyricProgress" />
-                                <Binding Path="Media.LyricsKaraokeEnabled" />
-                                <Binding Path="Media.IsCurrentLyricsUntimed" />
-                              </MultiBinding>
-                            </UIElement.Clip>
-                          </TextBlock>
-                        </Grid>
-                      </StackPanel>
+                      <Grid HorizontalAlignment="Stretch" VerticalAlignment="Center">
+                        <TextBlock Name="CollapsedBgLyricTextA" FontFamily="Segoe UI Variable Text, Segoe UI, sans-serif" FontSize="10" FontWeight="Normal" Foreground="#94A3B8" LineHeight="12" LineStackingStrategy="BlockLineHeight" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" TextAlignment="Center" HorizontalAlignment="Stretch" VerticalAlignment="Center" />
+                        <TextBlock Name="CollapsedBgLyricOverlayA" Foreground="#E4E4E7" FontFamily="Segoe UI Variable Text, Segoe UI, sans-serif" FontSize="10" FontWeight="SemiBold" LineHeight="12" LineStackingStrategy="BlockLineHeight" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" TextAlignment="Center" HorizontalAlignment="Stretch" VerticalAlignment="Center" IsHitTestVisible="False">
+                          <UIElement.Clip>
+                            <MultiBinding Converter="{StaticResource KaraokeClipConverter}">
+                              <Binding RelativeSource="{RelativeSource Self}" />
+                              <Binding Path="Media.IsCollapsedKaraokeActive" />
+                              <Binding Path="Media.ActiveBackgroundLyricProgress" />
+                              <Binding Path="Media.LyricsKaraokeEnabled" />
+                              <Binding Path="Media.IsCurrentLyricsUntimed" />
+                            </MultiBinding>
+                          </UIElement.Clip>
+                        </TextBlock>
+                      </Grid>
+                    </Grid>
+                    <!-- Outgoing Ghost Slot B (Exits smoothly upward on advance) -->
+                    <Grid Name="CollapsedLyricSlotB" Height="36" Opacity="0" HorizontalAlignment="Stretch" VerticalAlignment="Top" RenderTransformOrigin="0.5,0.5" IsHitTestVisible="False">
+                      <UIElement.RenderTransform>
+                        <TransformGroup>
+                          <ScaleTransform x:Name="CollapsedLyricScaleB" ScaleX="1" ScaleY="1" />
+                          <TranslateTransform x:Name="CollapsedLyricTransformB" X="0" Y="2" />
+                        </TransformGroup>
+                      </UIElement.RenderTransform>
+                      <Grid Height="16" HorizontalAlignment="Stretch" VerticalAlignment="Top">
+                        <TextBlock Name="CollapsedLyricTextB" Foreground="#FFFFFF" FontFamily="Segoe UI Variable Text, Segoe UI, sans-serif" FontSize="12" FontWeight="SemiBold" LineHeight="14" LineStackingStrategy="BlockLineHeight" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" TextAlignment="Center" HorizontalAlignment="Stretch" VerticalAlignment="Center" />
+                        <TextBlock Name="CollapsedLyricOverlayB" Foreground="#FFFFFF" FontFamily="Segoe UI Variable Text, Segoe UI, sans-serif" FontSize="12" FontWeight="SemiBold" LineHeight="14" LineStackingStrategy="BlockLineHeight" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" TextAlignment="Center" HorizontalAlignment="Stretch" VerticalAlignment="Center" Visibility="Collapsed" IsHitTestVisible="False" />
+                      </Grid>
+                      <Grid Name="CollapsedBgHostB" Height="15" HorizontalAlignment="Stretch" VerticalAlignment="Top" Margin="0,17,0,0" Visibility="Collapsed">
+                        <UIElement.RenderTransform>
+                          <TranslateTransform x:Name="CollapsedSubTransformB" X="0" Y="0" />
+                        </UIElement.RenderTransform>
+                        <TextBlock Name="CollapsedBgLyricTextB" FontFamily="Segoe UI Variable Text, Segoe UI, sans-serif" FontSize="10" FontWeight="Normal" Foreground="#94A3B8" LineHeight="12" LineStackingStrategy="BlockLineHeight" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" TextAlignment="Center" HorizontalAlignment="Stretch" VerticalAlignment="Center" />
+                        <TextBlock Name="CollapsedBgLyricOverlayB" Foreground="#E4E4E7" FontFamily="Segoe UI Variable Text, Segoe UI, sans-serif" FontSize="10" FontWeight="SemiBold" LineHeight="12" LineStackingStrategy="BlockLineHeight" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" TextAlignment="Center" HorizontalAlignment="Stretch" VerticalAlignment="Center" Visibility="Collapsed" IsHitTestVisible="False" />
+                      </Grid>
                     </Grid>
                   </Grid>
                 </Grid>
-                <Grid VerticalAlignment="Center" Visibility="{Binding Media.IsActiveLyricInterlude, Converter={StaticResource BoolToVis}}">
-                  <Path Data="M2,11 A2,2 0 1 1 0,9A2,2 0 0 1 2,11M2,9 L2,3 L8,1 L8,7 A2,2 0 1 1 6,5A2,2 0 0 1 8,7L8,2 L2,4 L2,9" Fill="{DynamicResource AccentLightBrush}" Stretch="Uniform" Width="10" Height="10" Opacity="0.85" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                <Grid VerticalAlignment="Center" Height="36" Visibility="{Binding Media.IsActiveLyricInterlude, Converter={StaticResource BoolToVis}}">
+                  <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" RenderTransformOrigin="0.5,0.5">
+                    <FrameworkElement.Style>
+                      <Style TargetType="{x:Type StackPanel}">
+                        <Setter Property="VerticalAlignment" Value="Center" />
+                        <Setter Property="Margin" Value="0" />
+                        <Style.Triggers>
+                          <DataTrigger Binding="{Binding Media.HasCollapsedInterludeNextLyric}" Value="True">
+                            <Setter Property="VerticalAlignment" Value="Top" />
+                            <Setter Property="Margin" Value="0,7,0,0" />
+                          </DataTrigger>
+                        </Style.Triggers>
+                      </Style>
+                    </FrameworkElement.Style>
+                    <Ellipse Width="5.5" Height="5.5" Fill="#FFFFFF" Margin="2.5,0" Opacity="{Binding Media.ActiveDot1Opacity}" RenderTransformOrigin="0.5,0.5">
+                      <UIElement.RenderTransform>
+                        <TransformGroup>
+                          <ScaleTransform ScaleX="{Binding Media.ActiveDot1Scale}" ScaleY="{Binding Media.ActiveDot1Scale}" />
+                          <TranslateTransform Y="{Binding Media.ActiveDot1OffsetY}" />
+                        </TransformGroup>
+                      </UIElement.RenderTransform>
+                    </Ellipse>
+                    <Ellipse Width="5.5" Height="5.5" Fill="#FFFFFF" Margin="2.5,0" Opacity="{Binding Media.ActiveDot2Opacity}" RenderTransformOrigin="0.5,0.5">
+                      <UIElement.RenderTransform>
+                        <TransformGroup>
+                          <ScaleTransform ScaleX="{Binding Media.ActiveDot2Scale}" ScaleY="{Binding Media.ActiveDot2Scale}" />
+                          <TranslateTransform Y="{Binding Media.ActiveDot2OffsetY}" />
+                        </TransformGroup>
+                      </UIElement.RenderTransform>
+                    </Ellipse>
+                    <Ellipse Width="5.5" Height="5.5" Fill="#FFFFFF" Margin="2.5,0" Opacity="{Binding Media.ActiveDot3Opacity}" RenderTransformOrigin="0.5,0.5">
+                      <UIElement.RenderTransform>
+                        <TransformGroup>
+                          <ScaleTransform ScaleX="{Binding Media.ActiveDot3Scale}" ScaleY="{Binding Media.ActiveDot3Scale}" />
+                          <TranslateTransform Y="{Binding Media.ActiveDot3OffsetY}" />
+                        </TransformGroup>
+                      </UIElement.RenderTransform>
+                    </Ellipse>
+                  </StackPanel>
+                  <TextBlock Height="15" VerticalAlignment="Top" Margin="0,19,0,0" FontFamily="Segoe UI Variable Text, Segoe UI, sans-serif" FontSize="10" FontWeight="Normal" Foreground="#94A3B8" LineHeight="12" LineStackingStrategy="BlockLineHeight" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" TextAlignment="Center" HorizontalAlignment="Stretch" Text="{Binding Media.CollapsedInterludeNextLyric}" Visibility="{Binding Media.HasCollapsedInterludeNextLyric, Converter={StaticResource BoolToVis}}" />
                 </Grid>
               </Grid>
               <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
@@ -3336,7 +3359,7 @@
                   <ColumnDefinition Width="Auto" />
                   <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
-                <Grid Name="MediaPlayerContainer" Column="0" Width="358" Height="150" VerticalAlignment="Top" ClipToBounds="True">
+                <Grid Name="MediaPlayerContainer" Column="0" Width="358" Height="150" VerticalAlignment="Center" ClipToBounds="True">
                   <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
@@ -3580,10 +3603,10 @@
                                 <GradientStop Color="#00000000" Offset="1.0" />
                               </LinearGradientBrush>
                             </UIElement.OpacityMask>
-                            <Canvas Width="340" Height="114" ClipToBounds="True" VerticalAlignment="Top" PreviewMouseWheel="Lyrics_PreviewMouseWheel">
+                            <Canvas Width="340" Height="182" ClipToBounds="True" VerticalAlignment="Top" PreviewMouseWheel="Lyrics_PreviewMouseWheel">
                               <ItemsControl Name="LyricsItemsControl" Width="340" Canvas.Left="0" Canvas.Top="0" ItemsSource="{Binding Media.LyricsLines}">
                                 <UIElement.RenderTransform>
-                                  <TranslateTransform x:Name="LyricsTranslateTransform" Y="38" />
+                                  <TranslateTransform x:Name="LyricsTranslateTransform" Y="74" />
                                 </UIElement.RenderTransform>
                                 <ItemsControl.ItemTemplate>
                                   <DataTemplate>
@@ -3645,9 +3668,32 @@
                                             </TextBlock>
                                           </Grid>
                                         </StackPanel>
-                                        <Grid HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="{Binding IsInterlude, Converter={StaticResource BoolToVis}}">
-                                          <Path Data="M2,11 A2,2 0 1 1 0,9A2,2 0 0 1 2,11M2,9 L2,3 L8,1 L8,7 A2,2 0 1 1 6,5A2,2 0 0 1 8,7L8,2 L2,4 L2,9" Fill="{DynamicResource AccentLightBrush}" Stretch="Uniform" Width="12" Height="12" Opacity="0.80" VerticalAlignment="Center" />
-                                        </Grid>
+                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="{Binding IsInterlude, Converter={StaticResource BoolToVis}}">
+                                          <Ellipse Width="7" Height="7" Fill="#FFFFFF" Margin="3.5,0" Opacity="{Binding Dot1Opacity}" RenderTransformOrigin="0.5,0.5">
+                                            <UIElement.RenderTransform>
+                                              <TransformGroup>
+                                                <ScaleTransform ScaleX="{Binding Dot1Scale}" ScaleY="{Binding Dot1Scale}" />
+                                                <TranslateTransform Y="{Binding Dot1OffsetY}" />
+                                              </TransformGroup>
+                                            </UIElement.RenderTransform>
+                                          </Ellipse>
+                                          <Ellipse Width="7" Height="7" Fill="#FFFFFF" Margin="3.5,0" Opacity="{Binding Dot2Opacity}" RenderTransformOrigin="0.5,0.5">
+                                            <UIElement.RenderTransform>
+                                              <TransformGroup>
+                                                <ScaleTransform ScaleX="{Binding Dot2Scale}" ScaleY="{Binding Dot2Scale}" />
+                                                <TranslateTransform Y="{Binding Dot2OffsetY}" />
+                                              </TransformGroup>
+                                            </UIElement.RenderTransform>
+                                          </Ellipse>
+                                          <Ellipse Width="7" Height="7" Fill="#FFFFFF" Margin="3.5,0" Opacity="{Binding Dot3Opacity}" RenderTransformOrigin="0.5,0.5">
+                                            <UIElement.RenderTransform>
+                                              <TransformGroup>
+                                                <ScaleTransform ScaleX="{Binding Dot3Scale}" ScaleY="{Binding Dot3Scale}" />
+                                                <TranslateTransform Y="{Binding Dot3OffsetY}" />
+                                              </TransformGroup>
+                                            </UIElement.RenderTransform>
+                                          </Ellipse>
+                                        </StackPanel>
                                       </Grid>
                                     </Border>
                                     <DataTemplate.Triggers>

@@ -539,7 +539,6 @@ public partial class NotchWindow : Window
 
 
 
-	private bool _isLyricSlotA = true;
 	// Lebar minimum area lirik di pill; baris yang lebih panjang membuat notch ikut melebar.
 	private const double MinCollapsedLyricTextWidth = 60.0;
 
@@ -1840,7 +1839,7 @@ public partial class NotchWindow : Window
 
 
 
-					double num2 = (double)(1 - idx) * num;
+					double num2 = (double)(2 - idx) * num;
 
 						double scrollDurationMs = 320.0;
 						if (ViewModel.Media.IsCurrentLyricsUntimed)
@@ -2122,53 +2121,13 @@ public partial class NotchWindow : Window
 				});
 			}
 			else if (e.PropertyName == "IsActiveLyricInterlude" && ViewModel.Media.IsActiveLyricInterlude)
-
-
-
-
-
-
-
 			{
-
-
-
-
-
-
-
 				Dispatcher.Invoke(() =>
-
-
-
-
-
-
-
 				{
-
-
-
-
-
-
-
+					_collapsedInterludePreviewText = ViewModel.Media.CollapsedInterludeNextLyric;
 					ResetCollapsedLyricText(string.Empty, -1);
-
-
-
-
-
-
-
+					UpdateCollapsedLyricsWidth(ViewModel.Media.CollapsedDisplayLyricText);
 				});
-
-
-
-
-
-
-
 			}
 
 
@@ -11461,18 +11420,20 @@ public void ApplyNotchScale(double scale, bool animate = true)
 
 
 
+			if (LyricsContainer != null)
+			{
+				LyricsContainer.BeginAnimation(FrameworkElement.HeightProperty, null);
+				LyricsContainer.Height = isLyricsExpanded
+					? (ViewModel.Media.IsLyricsVersionPickerOpen ? 226.0 : 218.0)
+					: 150.0;
+			}
 			if (!isLyricsExpanded)
 			{
 				ViewModel.Media.IsLyricsVersionPickerOpen = false;
-				if (LyricsContainer != null)
+				if (ViewModel?.Volume != null)
 				{
-					LyricsContainer.BeginAnimation(FrameworkElement.HeightProperty, null);
-					LyricsContainer.Height = 150.0;
+					ViewModel.Volume.IsDevicePickerOpen = false;
 				}
-		if (ViewModel?.Volume != null)
-		{
-			ViewModel.Volume.IsDevicePickerOpen = false;
-		}
 			}
 
 
@@ -16036,6 +15997,42 @@ public void ApplyNotchScale(double scale, bool animate = true)
 
 
 
+	private static readonly SolidColorBrush _collapsedBgVocalSubBrush = CreateFrozenBrush(0x7A, 0x7A, 0x86);
+	private static readonly SolidColorBrush _collapsedNextLyricSubBrush = CreateFrozenBrush(0x94, 0xA3, 0xB8);
+	private static readonly QuinticEase _collapsedLyricInSlideEase = CreateFrozenQuinticEase(EasingMode.EaseOut);
+	private static readonly QuarticEase _collapsedLyricScaleEase = CreateFrozenQuarticEase(EasingMode.EaseOut);
+	private static readonly CubicEase _collapsedLyricOutEase = CreateFrozenCubicEase(EasingMode.EaseOut);
+	private int _collapsedLyricTransitionGen;
+	private string _collapsedInterludePreviewText = string.Empty;
+
+	private static QuinticEase CreateFrozenQuinticEase(EasingMode mode)
+	{
+		var ease = new QuinticEase { EasingMode = mode };
+		ease.Freeze();
+		return ease;
+	}
+
+	private static QuarticEase CreateFrozenQuarticEase(EasingMode mode)
+	{
+		var ease = new QuarticEase { EasingMode = mode };
+		ease.Freeze();
+		return ease;
+	}
+
+	private static CubicEase CreateFrozenCubicEase(EasingMode mode)
+	{
+		var ease = new CubicEase { EasingMode = mode };
+		ease.Freeze();
+		return ease;
+	}
+
+	private static SolidColorBrush CreateFrozenBrush(byte r, byte g, byte b)
+	{
+		var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
+		brush.Freeze();
+		return brush;
+	}
+
 	private string GetCollapsedBackgroundLyric(int lyricIndex)
 	{
 		if (ViewModel?.Media == null || ViewModel.Media.IsActiveLyricInterlude) return string.Empty;
@@ -16044,6 +16041,41 @@ public void ApplyNotchScale(double scale, bool animate = true)
 			return ViewModel.Media.LyricsLines[lyricIndex].BackgroundText ?? string.Empty;
 		}
 		return ViewModel.Media.ActiveBackgroundLyricText ?? string.Empty;
+	}
+
+	private string GetCollapsedNextLyric(int lyricIndex)
+	{
+		if (ViewModel?.Media == null || ViewModel.Media.IsActiveLyricInterlude) return string.Empty;
+		var lines = ViewModel.Media.LyricsLines;
+		int startIdx = lyricIndex >= 0 ? lyricIndex + 1 : 0;
+		for (int i = startIdx; i < lines.Count; i++)
+		{
+			var line = lines[i];
+			if (!line.IsInterlude && !string.IsNullOrWhiteSpace(line.Text))
+			{
+				return line.Text;
+			}
+		}
+		return string.Empty;
+	}
+
+	private (string Text, bool IsBackgroundVocal) GetCollapsedSubLineContent(int lyricIndex, string? primaryText)
+	{
+		if (string.IsNullOrWhiteSpace(primaryText))
+		{
+			return (string.Empty, false);
+		}
+
+		string bgText = GetCollapsedBackgroundLyric(lyricIndex);
+		if (!string.IsNullOrWhiteSpace(bgText))
+		{
+			return (bgText, true);
+		}
+
+		string nextText = GetCollapsedNextLyric(lyricIndex);
+		return !string.IsNullOrWhiteSpace(nextText)
+			? (nextText, false)
+			: (string.Empty, false);
 	}
 
 	private double GetCollapsedLyricsChromeWidth()
@@ -16058,7 +16090,7 @@ public void ApplyNotchScale(double scale, bool animate = true)
 		return dynamicChrome;
 	}
 
-	private double MeasureCollapsedLyricTextWidth(string text, double fontSize)
+	private double MeasureCollapsedLyricTextWidth(string text, double fontSize, FontWeight? fontWeight = null)
 	{
 		if (string.IsNullOrEmpty(text) || CollapsedLyricTextA == null) return 0.0;
 		TextBlock textBlock = CollapsedLyricTextA;
@@ -16075,871 +16107,484 @@ public void ApplyNotchScale(double scale, bool animate = true)
 			TextOptions.SetTextFormattingMode(_collapsedLyricMeasureProbe, TextOptions.GetTextFormattingMode(textBlock));
 			TextOptions.SetTextRenderingMode(_collapsedLyricMeasureProbe, TextOptions.GetTextRenderingMode(textBlock));
 		}
+		_collapsedLyricMeasureProbe.FontWeight = fontWeight ?? textBlock.FontWeight;
 		_collapsedLyricMeasureProbe.FontSize = fontSize;
 		_collapsedLyricMeasureProbe.Text = text;
 		_collapsedLyricMeasureProbe.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
 		return _collapsedLyricMeasureProbe.DesiredSize.Width;
 	}
 
-	private void ApplyCollapsedSlotContent(
-		TextBlock leadText,
-		TextBlock leadOverlay,
-		Grid? bgHost,
-		TextBlock? bgTextBlock,
-		TextBlock? bgOverlayBlock,
-		string? lead,
-		string? bg)
+	private (double LeadSize, double SubSize, FontWeight SubWeight) ComputeCollapsedTwoLineTypography(
+		string leadText,
+		string subText,
+		bool isBackgroundVocal,
+		double maxTextWidth)
 	{
-		string cleanLead = lead ?? string.Empty;
-		string cleanBg = bg ?? string.Empty;
-		bool hasBg = !string.IsNullOrWhiteSpace(cleanBg);
-
-		double leadSize = hasBg ? 11.0 : 12.0;
-		double maxTextWidth = Math.Max(140.0, NotchViewModel.MaxCollapsedLyricsWidth - GetCollapsedLyricsChromeWidth() - 10.0);
-		while (leadSize > 9.5 && MeasureCollapsedLyricTextWidth(cleanLead, leadSize) > maxTextWidth)
+		bool hasSub = !string.IsNullOrWhiteSpace(subText);
+		double leadSize = hasSub ? 11.5 : 12.0;
+		while (leadSize > 9.5 && MeasureCollapsedLyricTextWidth(leadText, leadSize, FontWeights.SemiBold) > maxTextWidth)
 		{
 			leadSize = Math.Max(9.5, leadSize - 0.5);
 		}
+
+		if (!hasSub)
+		{
+			return (leadSize, 10.0, FontWeights.Normal);
+		}
+
+		double subSize = isBackgroundVocal ? 9.5 : 10.0;
+		FontWeight subWeight = isBackgroundVocal ? FontWeights.SemiBold : FontWeights.Normal;
+		while (subSize > 8.5 && MeasureCollapsedLyricTextWidth(subText, subSize, subWeight) > maxTextWidth)
+		{
+			subSize = Math.Max(8.5, subSize - 0.5);
+		}
+
+		return (leadSize, subSize, subWeight);
+	}
+
+	private void ApplyCollapsedSlotContent(
+		TextBlock leadText,
+		TextBlock leadOverlay,
+		Grid? subHost,
+		TextBlock? subTextBlock,
+		TextBlock? subOverlayBlock,
+		string? lead,
+		string? sub,
+		bool isBackgroundVocal)
+	{
+		string cleanLead = lead ?? string.Empty;
+		string cleanSub = sub ?? string.Empty;
+		bool hasSub = !string.IsNullOrWhiteSpace(cleanSub);
+
+		double maxTextWidth = Math.Max(140.0, NotchViewModel.MaxCollapsedLyricsWidth - GetCollapsedLyricsChromeWidth() - 10.0);
+		var (leadSize, subSize, subWeight) = ComputeCollapsedTwoLineTypography(cleanLead, cleanSub, isBackgroundVocal, maxTextWidth);
 
 		leadText.Text = cleanLead;
 		leadOverlay.Text = cleanLead;
 		leadText.FontSize = leadSize;
 		leadOverlay.FontSize = leadSize;
 
-		if (bgHost != null && bgTextBlock != null && bgOverlayBlock != null)
+		if (subHost != null && subTextBlock != null && subOverlayBlock != null)
 		{
-			bgTextBlock.Text = cleanBg;
-			bgOverlayBlock.Text = cleanBg;
-			bgHost.Visibility = hasBg ? Visibility.Visible : Visibility.Collapsed;
+			subTextBlock.Text = cleanSub;
+			subTextBlock.FontSize = subSize;
+			subTextBlock.FontWeight = subWeight;
+			subTextBlock.Foreground = isBackgroundVocal ? _collapsedBgVocalSubBrush : _collapsedNextLyricSubBrush;
+
+			if (hasSub && isBackgroundVocal)
+			{
+				subOverlayBlock.Text = cleanSub;
+				subOverlayBlock.FontSize = subSize;
+				subOverlayBlock.FontWeight = subWeight;
+				subOverlayBlock.Visibility = Visibility.Visible;
+			}
+			else
+			{
+				subOverlayBlock.Text = string.Empty;
+				subOverlayBlock.Visibility = Visibility.Collapsed;
+			}
+
+			subHost.Visibility = hasSub ? Visibility.Visible : Visibility.Collapsed;
 		}
 	}
 
 	private void AnimateCollapsedLyricChange(string newLyric, int lyricIndex)
-
-
-
-
-
-
-
 	{
-
-
-
-
-
-
-
 		if (CollapsedLyricTextA == null || CollapsedLyricTextB == null || string.IsNullOrWhiteSpace(newLyric))
-
-
-
-
-
-
-
 		{
-
-
-
-
-
-
-
 			return;
-
-
-
-
-
-
-
 		}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 		if (lyricIndex == _lastAnimatedLyricIndex && lyricIndex >= 0)
-
-
-
-
-
-
-
 		{
-
-
-
-
-
-
-
 			return;
-
-
-
-
-
-
-
 		}
 
+		const double twoLineLeadY = 2.0;
+		const double singleLineLeadY = 10.0;
+		const double subLineY = 19.0;
+		const double rollPitch = 16.5;
 
-
-
-
-
-
+		int prevLyricIndex = _lastAnimatedLyricIndex;
 		_lastAnimatedLyricIndex = lyricIndex;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-		TextBlock outgoingText = _isLyricSlotA ? CollapsedLyricTextA : CollapsedLyricTextB;
-		FrameworkElement outgoingSlot = _isLyricSlotA ? CollapsedLyricSlotA : CollapsedLyricSlotB;
-		TextBlock outgoingOverlay = _isLyricSlotA ? CollapsedLyricOverlayA : CollapsedLyricOverlayB;
-
-
-
-
-
-
-
-		TranslateTransform outgoingTT = _isLyricSlotA ? CollapsedLyricTransformA : CollapsedLyricTransformB;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-		TextBlock incomingText = _isLyricSlotA ? CollapsedLyricTextB : CollapsedLyricTextA;
-		FrameworkElement incomingSlot = _isLyricSlotA ? CollapsedLyricSlotB : CollapsedLyricSlotA;
-		TextBlock incomingOverlay = _isLyricSlotA ? CollapsedLyricOverlayB : CollapsedLyricOverlayA;
-
-
-
-
-
-
-
-		TranslateTransform incomingTT = _isLyricSlotA ? CollapsedLyricTransformB : CollapsedLyricTransformA;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-		_isLyricSlotA = !_isLyricSlotA;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-		const double slideDistance = 16.0;
-
-
-
-
-
-
-
-		bool hasOutgoing = !string.IsNullOrWhiteSpace(outgoingText.Text);
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-		if (hasOutgoing)
-
-
-
-
-
-
-
+		int transitionGen = ++_collapsedLyricTransitionGen;
+		bool isBackward = prevLyricIndex >= 0 && lyricIndex >= 0 && lyricIndex < prevLyricIndex;
+		double dir = isBackward ? -1.0 : 1.0;
+
+		// Snapshot visual state before swapping so Line 2 smoothly shifts upward into Line 1 without vanishing
+		string prevLeadText = CollapsedLyricTextA.Text ?? string.Empty;
+		double prevLeadFontSize = CollapsedLyricTextA.FontSize > 0 ? CollapsedLyricTextA.FontSize : 11.5;
+		double prevLeadY = CollapsedLyricTransformA.Y;
+		bool prevLeadVisible = CollapsedLyricSlotA.Opacity > 0.05 && !string.IsNullOrWhiteSpace(prevLeadText);
+
+		string prevSubText = CollapsedBgLyricTextA?.Text ?? string.Empty;
+		double prevSubFontSize = (CollapsedBgLyricTextA != null && CollapsedBgLyricTextA.FontSize > 0) ? CollapsedBgLyricTextA.FontSize : 10.0;
+		bool prevSubVisible = CollapsedBgHostA != null &&
+			CollapsedBgHostA.Visibility == Visibility.Visible &&
+			CollapsedBgHostA.Opacity > 0.05 &&
+			!string.IsNullOrWhiteSpace(prevSubText);
+		bool prevSubWasBgVocal = CollapsedBgLyricOverlayA != null && CollapsedBgLyricOverlayA.Visibility == Visibility.Visible;
+
+		var (subText, isBgVocal) = GetCollapsedSubLineContent(lyricIndex, newLyric);
+		bool hasNewSub = !string.IsNullOrWhiteSpace(subText);
+		double targetLeadY = hasNewSub ? twoLineLeadY : singleLineLeadY;
+
+		bool promotedFromInterlude = !isBackward &&
+			!prevLeadVisible &&
+			!string.IsNullOrEmpty(_collapsedInterludePreviewText) &&
+			string.Equals(_collapsedInterludePreviewText, newLyric, StringComparison.Ordinal);
+		_collapsedInterludePreviewText = string.Empty;
+
+		bool promotedFromSub = (!isBackward &&
+			prevSubVisible &&
+			!prevSubWasBgVocal &&
+			string.Equals(prevSubText, newLyric, StringComparison.Ordinal)) || promotedFromInterlude;
+		double promotionStartFontSize = promotedFromInterlude ? 10.0 : prevSubFontSize;
+
+		// Cancel running animations on all three conveyor lanes cleanly
+		CollapsedLyricTransformA.BeginAnimation(TranslateTransform.YProperty, null);
+		CollapsedLyricScaleA.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+		CollapsedLyricScaleA.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+		CollapsedLyricSlotA.BeginAnimation(UIElement.OpacityProperty, null);
+
+		CollapsedSubTransformA?.BeginAnimation(TranslateTransform.YProperty, null);
+		CollapsedSubScaleA?.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+		CollapsedSubScaleA?.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+		CollapsedBgHostA?.BeginAnimation(UIElement.OpacityProperty, null);
+
+		CollapsedLyricTransformB.BeginAnimation(TranslateTransform.YProperty, null);
+		CollapsedLyricScaleB.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+		CollapsedLyricScaleB.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+		CollapsedLyricSlotB.BeginAnimation(UIElement.OpacityProperty, null);
+		CollapsedBgHostB?.BeginAnimation(UIElement.OpacityProperty, null);
+
+		// 1. Outgoing Ghost (Slot B): carries previous Line 1 (plus prev Line 2 only if it didn't promote to Line 1) out the edge
+		if (prevLeadVisible)
 		{
-
-
-
-
-
-
-
-			// 1. Kalimat satu fade lalu bergerak keatas
-
-
-
-
-
-
-
-			var outSlide = new DoubleAnimation(0.0, -slideDistance, TimeSpan.FromMilliseconds(200))
-
-
-
-
-
-
-
+			CollapsedLyricTextB.Text = prevLeadText;
+			CollapsedLyricTextB.FontSize = prevLeadFontSize;
+			CollapsedLyricTextB.Foreground = Brushes.White;
+			if (CollapsedLyricOverlayB != null)
 			{
+				CollapsedLyricOverlayB.Text = string.Empty;
+				CollapsedLyricOverlayB.Visibility = Visibility.Collapsed;
+			}
 
-
-
-
-
-
-
-				EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
-
-
-
-
-
-
-
-			};
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-			var outFade = new DoubleAnimation(1.0, 0.0, TimeSpan.FromMilliseconds(180))
-
-
-
-
-
-
-
+			double ghostStartY = prevLeadY;
+			if (prevSubVisible && !promotedFromSub && CollapsedBgHostB != null && CollapsedBgLyricTextB != null)
 			{
+				CollapsedBgLyricTextB.Text = prevSubText;
+				CollapsedBgLyricTextB.FontSize = prevSubFontSize;
+				CollapsedBgLyricTextB.FontWeight = prevSubWasBgVocal ? FontWeights.SemiBold : FontWeights.Normal;
+				CollapsedBgLyricTextB.Foreground = prevSubWasBgVocal ? _collapsedBgVocalSubBrush : _collapsedNextLyricSubBrush;
+				CollapsedBgHostB.Visibility = Visibility.Visible;
+				CollapsedBgHostB.Opacity = 1.0;
+			}
+			else if (CollapsedBgHostB != null)
+			{
+				if (CollapsedBgLyricTextB != null) CollapsedBgLyricTextB.Text = string.Empty;
+				CollapsedBgHostB.Visibility = Visibility.Collapsed;
+			}
 
+			CollapsedLyricTransformB.Y = ghostStartY;
+			CollapsedLyricScaleB.ScaleX = 1.0;
+			CollapsedLyricScaleB.ScaleY = 1.0;
+			CollapsedLyricSlotB.Opacity = 1.0;
 
-
-
-
-
-
-				EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
-
-
-
-
-
-
-
+			var outSlide = new DoubleAnimation(ghostStartY, ghostStartY - (rollPitch * dir), TimeSpan.FromMilliseconds(260))
+			{
+				EasingFunction = _collapsedLyricOutEase
 			};
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+			var outScaleX = new DoubleAnimation(1.0, 0.94, TimeSpan.FromMilliseconds(240))
+			{
+				EasingFunction = _collapsedLyricOutEase
+			};
+			var outScaleY = new DoubleAnimation(1.0, 0.92, TimeSpan.FromMilliseconds(240))
+			{
+				EasingFunction = _collapsedLyricOutEase
+			};
+			var outFade = new DoubleAnimation(1.0, 0.0, TimeSpan.FromMilliseconds(200))
+			{
+				EasingFunction = _collapsedLyricOutEase
+			};
 
 			outSlide.Completed += (s, e) =>
-
-
-
-
-
-
-
 			{
-
-
-
-
-
-
-
-				outgoingTT.BeginAnimation(TranslateTransform.YProperty, null);
-
-
-
-
-
-
-
-				outgoingSlot.BeginAnimation(UIElement.OpacityProperty, null);
-
-
-
-
-
-
-
-				outgoingText.Text = string.Empty;
-				outgoingOverlay.Text = string.Empty;
-
-
-
-
-
-
-
-				outgoingTT.Y = slideDistance;
-
-
-
-
-
-
-
-				outgoingSlot.Opacity = 0.0;
-
-
-
-
-
-
-
+				if (_collapsedLyricTransitionGen != transitionGen)
+				{
+					return;
+				}
+				ClearOutgoingConveyorGhost();
 			};
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-			outgoingTT.BeginAnimation(TranslateTransform.YProperty, outSlide);
-
-
-
-
-
-
-
-			outgoingSlot.BeginAnimation(UIElement.OpacityProperty, outFade);
-
-
-
-
-
-
-
+			CollapsedLyricTransformB.BeginAnimation(TranslateTransform.YProperty, outSlide);
+			CollapsedLyricScaleB.BeginAnimation(ScaleTransform.ScaleXProperty, outScaleX);
+			CollapsedLyricScaleB.BeginAnimation(ScaleTransform.ScaleYProperty, outScaleY);
+			CollapsedLyricSlotB.BeginAnimation(UIElement.OpacityProperty, outFade);
 		}
-
-
-
-
-
-
-
 		else
-
-
-
-
-
-
-
 		{
-
-
-
-
-
-
-
-			outgoingText.Text = string.Empty;
-			outgoingOverlay.Text = string.Empty;
-
-
-
-
-
-
-
-			outgoingTT.Y = slideDistance;
-
-
-
-
-
-
-
-			outgoingSlot.Opacity = 0.0;
-
-
-
-
-
-
-
+			ClearOutgoingConveyorGhost();
 		}
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-		// 2. Lalu masuk kalimat berikutnya fade bergerak dari bawah
-
-
-
-
-
-
-
-		incomingTT.BeginAnimation(TranslateTransform.YProperty, null);
-
-
-
-
-
-
-
-		incomingSlot.BeginAnimation(UIElement.OpacityProperty, null);
-
-
-
-
-
-
-
-		bool incomingIsA = ReferenceEquals(incomingText, CollapsedLyricTextA);
-		string bgText = GetCollapsedBackgroundLyric(lyricIndex);
+		// 2. Populate Primary (Slot A) + Next Sub-Line (BgHost A) cleanly
 		ApplyCollapsedSlotContent(
-			incomingText,
-			incomingOverlay,
-			incomingIsA ? CollapsedBgHostA : CollapsedBgHostB,
-			incomingIsA ? CollapsedBgLyricTextA : CollapsedBgLyricTextB,
-			incomingIsA ? CollapsedBgLyricOverlayA : CollapsedBgLyricOverlayB,
+			CollapsedLyricTextA,
+			CollapsedLyricOverlayA,
+			CollapsedBgHostA,
+			CollapsedBgLyricTextA,
+			CollapsedBgLyricOverlayA,
 			newLyric,
-			bgText);
+			subText,
+			isBgVocal);
 
-		UpdateCollapsedLyricsWidth(newLyric, bgText);
+		UpdateCollapsedLyricsWidth(newLyric, subText, isBgVocal);
 
+		double newLeadFontSize = CollapsedLyricTextA.FontSize > 0 ? CollapsedLyricTextA.FontSize : 11.5;
 
-
-
-
-
-
-		incomingTT.Y = slideDistance;
-
-
-
-
-
-
-
-		incomingSlot.Opacity = 0.0;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-		TimeSpan delay = hasOutgoing ? TimeSpan.FromMilliseconds(80) : TimeSpan.Zero;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-		var inSlide = new DoubleAnimation(slideDistance, 0.0, TimeSpan.FromMilliseconds(250))
-
-
-
-
-
-
-
+		if (promotedFromSub)
 		{
+			// Exact seamless handoff: start at Line 2's pixel position & size and roll straight upward to Line 1 without disappearing
+			double startScale = Math.Clamp(promotionStartFontSize / newLeadFontSize, 0.78, 1.0);
+			double startY = (subLineY + 7.5) - 8.0; // aligns centers (19+7.5 = 26.5) -> startY = 18.5
+			bool isKaraoke = ViewModel?.Media?.IsCollapsedKaraokeActive == true;
 
+			CollapsedLyricTransformA.Y = startY;
+			CollapsedLyricScaleA.ScaleX = startScale;
+			CollapsedLyricScaleA.ScaleY = startScale;
+			CollapsedLyricSlotA.Opacity = isKaraoke ? 1.0 : 0.72;
 
+			var promoteSlide = new DoubleAnimation(startY, targetLeadY, TimeSpan.FromMilliseconds(320))
+			{
+				EasingFunction = _collapsedLyricInSlideEase
+			};
+			var promoteScaleX = new DoubleAnimation(startScale, 1.0, TimeSpan.FromMilliseconds(320))
+			{
+				EasingFunction = _collapsedLyricScaleEase
+			};
+			var promoteScaleY = new DoubleAnimation(startScale, 1.0, TimeSpan.FromMilliseconds(320))
+			{
+				EasingFunction = _collapsedLyricScaleEase
+			};
 
+			if (!isKaraoke)
+			{
+				var promoteBrighten = new DoubleAnimation(0.72, 1.0, TimeSpan.FromMilliseconds(260))
+				{
+					EasingFunction = _collapsedLyricScaleEase
+				};
+				CollapsedLyricSlotA.BeginAnimation(UIElement.OpacityProperty, promoteBrighten);
+			}
 
+			promoteSlide.Completed += (s, e) =>
+			{
+				if (_collapsedLyricTransitionGen != transitionGen)
+				{
+					return;
+				}
+				SnapPrimaryConveyorToRest(targetLeadY);
+			};
 
+			CollapsedLyricTransformA.BeginAnimation(TranslateTransform.YProperty, promoteSlide);
+			CollapsedLyricScaleA.BeginAnimation(ScaleTransform.ScaleXProperty, promoteScaleX);
+			CollapsedLyricScaleA.BeginAnimation(ScaleTransform.ScaleYProperty, promoteScaleY);
 
+			// Line 2 enters synchronously from below along the exact same -12px conveyor pitch
+			if (hasNewSub && CollapsedSubTransformA != null && CollapsedBgHostA != null)
+			{
+				double subStartY = subLineY + rollPitch;
+				CollapsedSubTransformA.Y = subStartY;
+				CollapsedBgHostA.Opacity = 0.0;
+				if (CollapsedSubScaleA != null)
+				{
+					CollapsedSubScaleA.ScaleX = 0.96;
+					CollapsedSubScaleA.ScaleY = 0.96;
+				}
 
+				var nextSlide = new DoubleAnimation(subStartY, subLineY, TimeSpan.FromMilliseconds(320))
+				{
+					BeginTime = TimeSpan.FromMilliseconds(24),
+					EasingFunction = _collapsedLyricInSlideEase
+				};
+				var nextFade = new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(250))
+				{
+					BeginTime = TimeSpan.FromMilliseconds(24),
+					EasingFunction = _collapsedLyricScaleEase
+				};
+				var nextScaleX = new DoubleAnimation(0.96, 1.0, TimeSpan.FromMilliseconds(300))
+				{
+					BeginTime = TimeSpan.FromMilliseconds(24),
+					EasingFunction = _collapsedLyricScaleEase
+				};
+				var nextScaleY = new DoubleAnimation(0.96, 1.0, TimeSpan.FromMilliseconds(300))
+				{
+					BeginTime = TimeSpan.FromMilliseconds(24),
+					EasingFunction = _collapsedLyricScaleEase
+				};
+
+				nextSlide.Completed += (s, e) =>
+				{
+					if (_collapsedLyricTransitionGen != transitionGen)
+					{
+						return;
+					}
+					SnapSecondaryConveyorToRest(subLineY);
+				};
+
+				CollapsedSubTransformA.BeginAnimation(TranslateTransform.YProperty, nextSlide);
+				CollapsedBgHostA.BeginAnimation(UIElement.OpacityProperty, nextFade);
+				CollapsedSubScaleA?.BeginAnimation(ScaleTransform.ScaleXProperty, nextScaleX);
+				CollapsedSubScaleA?.BeginAnimation(ScaleTransform.ScaleYProperty, nextScaleY);
+			}
+			else
+			{
+				SnapSecondaryConveyorToRest(subLineY);
+			}
+			return;
+		}
+
+		// Jump / backward seek / transition from Title or Background Vocal
+		double primaryStartY = targetLeadY + (rollPitch * dir);
+		CollapsedLyricTransformA.Y = primaryStartY;
+		CollapsedLyricScaleA.ScaleX = 0.94;
+		CollapsedLyricScaleA.ScaleY = 0.94;
+		CollapsedLyricSlotA.Opacity = 0.0;
+
+		TimeSpan delay = prevLeadVisible ? TimeSpan.FromMilliseconds(30) : TimeSpan.Zero;
+
+		var inSlide = new DoubleAnimation(primaryStartY, targetLeadY, TimeSpan.FromMilliseconds(300))
+		{
 			BeginTime = delay,
-
-
-
-
-
-
-
-			EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-
-
-
-
-
-
-
+			EasingFunction = _collapsedLyricInSlideEase
 		};
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+		var inScaleX = new DoubleAnimation(0.94, 1.0, TimeSpan.FromMilliseconds(300))
+		{
+			BeginTime = delay,
+			EasingFunction = _collapsedLyricScaleEase
+		};
+		var inScaleY = new DoubleAnimation(0.94, 1.0, TimeSpan.FromMilliseconds(300))
+		{
+			BeginTime = delay,
+			EasingFunction = _collapsedLyricScaleEase
+		};
 		var inFade = new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(220))
-
-
-
-
-
-
-
 		{
-
-
-
-
-
-
-
 			BeginTime = delay,
-
-
-
-
-
-
-
-			EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-
-
-
-
-
-
-
+			EasingFunction = _collapsedLyricScaleEase
 		};
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 		inSlide.Completed += (s, e) =>
-
-
-
-
-
-
-
 		{
-
-
-
-
-
-
-
-			incomingTT.BeginAnimation(TranslateTransform.YProperty, null);
-
-
-
-
-
-
-
-			incomingSlot.BeginAnimation(UIElement.OpacityProperty, null);
-
-
-
-
-
-
-
-			incomingTT.Y = 0.0;
-
-
-
-
-
-
-
-			incomingSlot.Opacity = 1.0;
-
-
-
-
-
-
-
+			if (_collapsedLyricTransitionGen != transitionGen)
+			{
+				return;
+			}
+			SnapPrimaryConveyorToRest(targetLeadY);
 		};
 
+		CollapsedLyricTransformA.BeginAnimation(TranslateTransform.YProperty, inSlide);
+		CollapsedLyricScaleA.BeginAnimation(ScaleTransform.ScaleXProperty, inScaleX);
+		CollapsedLyricScaleA.BeginAnimation(ScaleTransform.ScaleYProperty, inScaleY);
+		CollapsedLyricSlotA.BeginAnimation(UIElement.OpacityProperty, inFade);
 
+		if (hasNewSub && CollapsedSubTransformA != null && CollapsedBgHostA != null)
+		{
+			double subStartY = subLineY + (rollPitch * dir);
+			TimeSpan subDelay = delay + TimeSpan.FromMilliseconds(32);
+			CollapsedSubTransformA.Y = subStartY;
+			CollapsedBgHostA.Opacity = 0.0;
 
+			var subSlide = new DoubleAnimation(subStartY, subLineY, TimeSpan.FromMilliseconds(290))
+			{
+				BeginTime = subDelay,
+				EasingFunction = _collapsedLyricInSlideEase
+			};
+			var subFade = new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(220))
+			{
+				BeginTime = subDelay,
+				EasingFunction = _collapsedLyricScaleEase
+			};
 
+			subSlide.Completed += (s, e) =>
+			{
+				if (_collapsedLyricTransitionGen != transitionGen)
+				{
+					return;
+				}
+				SnapSecondaryConveyorToRest(subLineY);
+			};
 
-
-
-
-
-
-
-
-
-
-
-		incomingTT.BeginAnimation(TranslateTransform.YProperty, inSlide);
-
-
-
-
-
-
-
-		incomingSlot.BeginAnimation(UIElement.OpacityProperty, inFade);
-
-
-
-
-
-
-
+			CollapsedSubTransformA.BeginAnimation(TranslateTransform.YProperty, subSlide);
+			CollapsedBgHostA.BeginAnimation(UIElement.OpacityProperty, subFade);
+		}
+		else
+		{
+			SnapSecondaryConveyorToRest(subLineY);
+		}
 	}
 
+	private void SnapPrimaryConveyorToRest(double targetLeadY)
+	{
+		CollapsedLyricTransformA.BeginAnimation(TranslateTransform.YProperty, null);
+		CollapsedLyricScaleA.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+		CollapsedLyricScaleA.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+		CollapsedLyricSlotA.BeginAnimation(UIElement.OpacityProperty, null);
 
+		CollapsedLyricTransformA.Y = targetLeadY;
+		CollapsedLyricScaleA.ScaleX = 1.0;
+		CollapsedLyricScaleA.ScaleY = 1.0;
+		CollapsedLyricSlotA.Opacity = 1.0;
+	}
 
+	private void SnapSecondaryConveyorToRest(double subLineY)
+	{
+		CollapsedSubTransformA?.BeginAnimation(TranslateTransform.YProperty, null);
+		CollapsedSubScaleA?.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+		CollapsedSubScaleA?.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+		CollapsedBgHostA?.BeginAnimation(UIElement.OpacityProperty, null);
 
+		if (CollapsedSubTransformA != null) CollapsedSubTransformA.Y = subLineY;
+		if (CollapsedSubScaleA != null)
+		{
+			CollapsedSubScaleA.ScaleX = 1.0;
+			CollapsedSubScaleA.ScaleY = 1.0;
+		}
+		if (CollapsedBgHostA != null) CollapsedBgHostA.Opacity = 1.0;
+	}
 
+	private void ClearOutgoingConveyorGhost()
+	{
+		CollapsedLyricTransformB.BeginAnimation(TranslateTransform.YProperty, null);
+		CollapsedLyricScaleB.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+		CollapsedLyricScaleB.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+		CollapsedLyricSlotB.BeginAnimation(UIElement.OpacityProperty, null);
+		CollapsedBgHostB?.BeginAnimation(UIElement.OpacityProperty, null);
 
+		CollapsedLyricTextB.Text = string.Empty;
+		if (CollapsedLyricOverlayB != null)
+		{
+			CollapsedLyricOverlayB.Text = string.Empty;
+			CollapsedLyricOverlayB.Visibility = Visibility.Collapsed;
+		}
+		if (CollapsedBgLyricTextB != null) CollapsedBgLyricTextB.Text = string.Empty;
+		if (CollapsedBgHostB != null) CollapsedBgHostB.Visibility = Visibility.Collapsed;
 
-
-
-
-
-
-
-
+		CollapsedLyricScaleB.ScaleX = 1.0;
+		CollapsedLyricScaleB.ScaleY = 1.0;
+		CollapsedLyricTransformB.Y = 2.0;
+		CollapsedLyricSlotB.Opacity = 0.0;
+	}
 
 	private void ResetCollapsedLyricText(string text, int lyricIndex)
-
-
-
-
-
-
-
 	{
-
-
-
-
-
-
-
 		if (CollapsedLyricTextA != null && CollapsedLyricTextB != null)
-
-
-
-
-
-
-
 		{
-
-
-
-
-
-
-
 			_lastAnimatedLyricIndex = lyricIndex;
+			_collapsedLyricTransitionGen++;
 
+			var (subText, isBgVocal) = GetCollapsedSubLineContent(lyricIndex, text);
+			double targetLeadY = !string.IsNullOrWhiteSpace(subText) ? 2.0 : 10.0;
 
-
-
-
-
-
-			_isLyricSlotA = true;
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-			CollapsedLyricTransformA.BeginAnimation(TranslateTransform.YProperty, null);
-
-
-
-
-
-
-
-			CollapsedLyricTransformB.BeginAnimation(TranslateTransform.YProperty, null);
-
-
-
-
-
-
-
-			CollapsedLyricSlotA.BeginAnimation(UIElement.OpacityProperty, null);
-
-
-
-
-
-
-
-			CollapsedLyricSlotB.BeginAnimation(UIElement.OpacityProperty, null);
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-			string bgText = GetCollapsedBackgroundLyric(lyricIndex);
 			ApplyCollapsedSlotContent(
 				CollapsedLyricTextA,
 				CollapsedLyricOverlayA,
@@ -16947,79 +16592,17 @@ public void ApplyNotchScale(double scale, bool animate = true)
 				CollapsedBgLyricTextA,
 				CollapsedBgLyricOverlayA,
 				text,
-				bgText);
+				subText,
+				isBgVocal);
 
-
-
-
-
-
-
-			CollapsedLyricTransformA.Y = 0.0;
-
-
-
-
-
-
-
+			SnapPrimaryConveyorToRest(targetLeadY);
 			CollapsedLyricSlotA.Opacity = string.IsNullOrWhiteSpace(text) ? 0.0 : 1.0;
 
+			SnapSecondaryConveyorToRest(19.0);
+			ClearOutgoingConveyorGhost();
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-			ApplyCollapsedSlotContent(
-				CollapsedLyricTextB,
-				CollapsedLyricOverlayB,
-				CollapsedBgHostB,
-				CollapsedBgLyricTextB,
-				CollapsedBgLyricOverlayB,
-				string.Empty,
-				string.Empty);
-
-
-
-
-
-
-
-			CollapsedLyricTransformB.Y = 16.0;
-
-
-
-
-
-
-
-			CollapsedLyricSlotB.Opacity = 0.0;
-
-			UpdateCollapsedLyricsWidth(text, bgText);
-
-
-
-
-
-
-
+			UpdateCollapsedLyricsWidth(text, subText, isBgVocal);
 		}
-
-
-
-
-
-
-
 	}
 
 
@@ -17085,8 +16668,9 @@ public void ApplyNotchScale(double scale, bool animate = true)
 					}
 					else
 					{
+						_collapsedInterludePreviewText = ViewModel.Media.CollapsedInterludeNextLyric;
 						ResetCollapsedLyricText(string.Empty, -1);
-						ViewModel.SetCollapsedLyricsWidthOverride(null);
+						UpdateCollapsedLyricsWidth(ViewModel.Media.CollapsedDisplayLyricText);
 					}
 				}
 			}
@@ -17167,14 +16751,37 @@ public void ApplyNotchScale(double scale, bool animate = true)
 		}
 	}
 
-	private void UpdateCollapsedLyricsWidth(string? lyricText, string? bgText = null)
+	private void UpdateCollapsedLyricsWidth(string? lyricText, string? subText = null, bool? isBackgroundVocal = null)
 	{
 		if (ViewModel == null)
 		{
 			return;
 		}
 
-		if (!ViewModel.Media.IsCollapsedLyricsActive || ViewModel.Media.IsActiveLyricInterlude || string.IsNullOrWhiteSpace(lyricText))
+		if (!ViewModel.Media.IsCollapsedLyricsActive)
+		{
+			ViewModel.SetCollapsedLyricsWidthOverride(null);
+			return;
+		}
+
+		if (ViewModel.Media.IsActiveLyricInterlude)
+		{
+			string interludeNext = ViewModel.Media.CollapsedInterludeNextLyric;
+			if (string.IsNullOrWhiteSpace(interludeNext))
+			{
+				ViewModel.SetCollapsedLyricsWidthOverride(null);
+				return;
+			}
+
+			double chrome = GetCollapsedLyricsChromeWidth();
+			double maxW = Math.Max(140.0, NotchViewModel.MaxCollapsedLyricsWidth - chrome - 10.0);
+			double nextW = Math.Min(maxW, MeasureCollapsedLyricTextWidth(interludeNext, 10.0, FontWeights.Normal));
+			double interludeTargetWidth = Math.Min(chrome + Math.Max(MinCollapsedLyricTextWidth, nextW) + 10.0, NotchViewModel.MaxCollapsedLyricsWidth);
+			ViewModel.SetCollapsedLyricsWidthOverride(interludeTargetWidth);
+			return;
+		}
+
+		if (string.IsNullOrWhiteSpace(lyricText))
 		{
 			ViewModel.SetCollapsedLyricsWidthOverride(null);
 			return;
@@ -17185,20 +16792,27 @@ public void ApplyNotchScale(double scale, bool animate = true)
 			return;
 		}
 
-		string effectiveBg = bgText ?? ViewModel.Media.ActiveBackgroundLyricText ?? string.Empty;
-		bool hasBg = !string.IsNullOrWhiteSpace(effectiveBg);
-		double dynamicChrome = GetCollapsedLyricsChromeWidth();
-		double maxTextWidth = Math.Max(140.0, NotchViewModel.MaxCollapsedLyricsWidth - dynamicChrome - 10.0);
-		double leadSize = hasBg ? 11.0 : 12.0;
-		while (leadSize > 9.5 && MeasureCollapsedLyricTextWidth(lyricText, leadSize) > maxTextWidth)
+		string effectiveSub;
+		bool effectiveIsBg;
+		if (subText != null)
 		{
-			leadSize = Math.Max(9.5, leadSize - 0.5);
+			effectiveSub = subText;
+			effectiveIsBg = isBackgroundVocal ?? false;
+		}
+		else
+		{
+			(effectiveSub, effectiveIsBg) = GetCollapsedSubLineContent(ViewModel.Media.CurrentLyricIndex, lyricText);
 		}
 
-		double mainWidth = MeasureCollapsedLyricTextWidth(lyricText, leadSize);
-		if (hasBg)
+		bool hasSub = !string.IsNullOrWhiteSpace(effectiveSub);
+		double dynamicChrome = GetCollapsedLyricsChromeWidth();
+		double maxTextWidth = Math.Max(140.0, NotchViewModel.MaxCollapsedLyricsWidth - dynamicChrome - 10.0);
+		var (leadSize, subSize, subWeight) = ComputeCollapsedTwoLineTypography(lyricText, effectiveSub, effectiveIsBg, maxTextWidth);
+
+		double mainWidth = MeasureCollapsedLyricTextWidth(lyricText, leadSize, FontWeights.SemiBold);
+		if (hasSub)
 		{
-			mainWidth = Math.Max(mainWidth, MeasureCollapsedLyricTextWidth(effectiveBg, 9.0));
+			mainWidth = Math.Max(mainWidth, MeasureCollapsedLyricTextWidth(effectiveSub, subSize, subWeight));
 		}
 
 		double targetWidth = dynamicChrome + Math.Max(MinCollapsedLyricTextWidth, mainWidth) + 10.0;
@@ -17210,7 +16824,8 @@ public void ApplyNotchScale(double scale, bool animate = true)
 	{
 		if (LyricsContainer == null) return;
 
-		double targetHeight = isOpen ? 222.0 : 150.0;
+		double baseLyricsHeight = (ViewModel?.Media?.IsLyricsExpanded == true) ? 218.0 : 150.0;
+		double targetHeight = isOpen ? 226.0 : baseLyricsHeight;
 		TimeSpan duration = TimeSpan.FromMilliseconds(isOpen ? 360 : 280);
 		IEasingFunction easing = new QuarticEase { EasingMode = EasingMode.EaseOut };
 
@@ -17467,6 +17082,12 @@ public void ApplyNotchScale(double scale, bool animate = true)
 
 
 
+			DoubleAnimation heightExpandAnim = new DoubleAnimation(ViewModel.Media.IsLyricsVersionPickerOpen ? 226.0 : 218.0, timeSpan)
+			{
+				EasingFunction = easingFunction
+			};
+			LyricsContainer.BeginAnimation(FrameworkElement.HeightProperty, heightExpandAnim);
+
 			DoubleAnimation animation3 = new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(280.0))
 
 
@@ -17650,6 +17271,12 @@ public void ApplyNotchScale(double scale, bool animate = true)
 
 
 
+
+		DoubleAnimation heightShrinkAnim = new DoubleAnimation(150.0, timeSpan)
+		{
+			EasingFunction = easingFunction
+		};
+		LyricsContainer.BeginAnimation(FrameworkElement.HeightProperty, heightShrinkAnim);
 
 		DoubleAnimation doubleAnimation = new DoubleAnimation(0.0, TimeSpan.FromMilliseconds(180.0));
 

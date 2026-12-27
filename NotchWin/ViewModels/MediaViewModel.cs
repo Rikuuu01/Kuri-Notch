@@ -92,6 +92,9 @@ namespace NotchWin.ViewModels
         private readonly System.Diagnostics.Stopwatch _playbackStopwatch = new();
         private TimeSpan _baseTrackPosition = TimeSpan.Zero;
         private bool? _lastAnchoredPlaybackState;
+        private double _playbackRate = 1.0;
+        private DateTime _suppressStalePositionSyncUntilUtc = DateTime.MinValue;
+        private TimeSpan _lastSeekTarget = TimeSpan.Zero;
         private static readonly string _songOffsetsPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "NotchWin", "SongOffsets.json");
         private readonly ConcurrentDictionary<string, int> _songOffsets = new(StringComparer.OrdinalIgnoreCase);
         private static readonly string _lyricsSelectionsPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "NotchWin", "LyricsSelection.json");
@@ -1224,15 +1227,47 @@ namespace NotchWin.ViewModels
 
 
 
-        public double ActiveDot1Opacity => CurrentLyricLine?.Dot1Opacity ?? 0.35;
+        public double ActiveDot1Opacity => CurrentLyricLine?.Dot1Opacity ?? 0.30;
+        public double ActiveDot2Opacity => CurrentLyricLine?.Dot2Opacity ?? 0.30;
+        public double ActiveDot3Opacity => CurrentLyricLine?.Dot3Opacity ?? 0.30;
 
+        public double ActiveDot1Scale => CurrentLyricLine?.Dot1Scale ?? 0.88;
+        public double ActiveDot2Scale => CurrentLyricLine?.Dot2Scale ?? 0.88;
+        public double ActiveDot3Scale => CurrentLyricLine?.Dot3Scale ?? 0.88;
 
+        public double ActiveDot1OffsetY => CurrentLyricLine?.Dot1OffsetY ?? 0.0;
+        public double ActiveDot2OffsetY => CurrentLyricLine?.Dot2OffsetY ?? 0.0;
+        public double ActiveDot3OffsetY => CurrentLyricLine?.Dot3OffsetY ?? 0.0;
 
-        public double ActiveDot2Opacity => CurrentLyricLine?.Dot2Opacity ?? 0.35;
+        public string CollapsedInterludeNextLyric
+        {
+            get
+            {
+                if (!IsActiveLyricInterlude || CurrentLyricIndex < 0) return string.Empty;
+                for (int i = CurrentLyricIndex + 1; i < LyricsLines.Count; i++)
+                {
+                    var line = LyricsLines[i];
+                    if (!line.IsInterlude && !string.IsNullOrWhiteSpace(line.Text))
+                        return line.Text;
+                }
+                return string.Empty;
+            }
+        }
 
+        public bool HasCollapsedInterludeNextLyric => !string.IsNullOrWhiteSpace(CollapsedInterludeNextLyric);
 
-
-        public double ActiveDot3Opacity => CurrentLyricLine?.Dot3Opacity ?? 0.35;
+        private void NotifyInterludeDotsChanged()
+        {
+            OnPropertyChanged(nameof(ActiveDot1Opacity));
+            OnPropertyChanged(nameof(ActiveDot2Opacity));
+            OnPropertyChanged(nameof(ActiveDot3Opacity));
+            OnPropertyChanged(nameof(ActiveDot1Scale));
+            OnPropertyChanged(nameof(ActiveDot2Scale));
+            OnPropertyChanged(nameof(ActiveDot3Scale));
+            OnPropertyChanged(nameof(ActiveDot1OffsetY));
+            OnPropertyChanged(nameof(ActiveDot2OffsetY));
+            OnPropertyChanged(nameof(ActiveDot3OffsetY));
+        }
 
 
 
@@ -1404,6 +1439,10 @@ namespace NotchWin.ViewModels
 
                 bool isSameTrack = string.Equals(Title, track.Title, StringComparison.OrdinalIgnoreCase) && string.Equals(Artist, track.Artist, StringComparison.OrdinalIgnoreCase);
 
+                bool playbackStateTransitioned = !_lastAnchoredPlaybackState.HasValue || _lastAnchoredPlaybackState.Value != track.IsPlaying;
+                _lastAnchoredPlaybackState = track.IsPlaying;
+                _playbackRate = (track.PlaybackRate > 0.05 && track.PlaybackRate <= 8.0) ? track.PlaybackRate : 1.0;
+
                 Title = track.Title;
 
 
@@ -1433,23 +1472,32 @@ namespace NotchWin.ViewModels
 
 
                 {
+                    bool suppressPreSeekEcho = isSameTrack && IsPlaying && !playbackStateTransitioned &&
+                                               DateTime.UtcNow < _suppressStalePositionSyncUntilUtc;
 
-
-
-
-
-
-
-                    if (!isSameTrack || !IsPlaying)
+                    if (suppressPreSeekEcho)
                     {
-                        string songKey = $"{track.Artist}:::{track.Title}".Trim().ToLowerInvariant();
-                        if (!string.IsNullOrWhiteSpace(track.Title) && _songOffsets.TryGetValue(songKey, out int customOffset))
+                        if (Math.Abs((track.Position - _lastSeekTarget).TotalSeconds) <= 1.5)
                         {
-                            LyricOffsetMs = customOffset;
+                            _suppressStalePositionSyncUntilUtc = DateTime.MinValue;
+                            _baseTrackPosition = track.Position;
+                            _playbackStopwatch.Restart();
+                            Position = track.Position;
                         }
-                        else
+                    }
+                    else if (!isSameTrack || !IsPlaying || playbackStateTransitioned)
+                    {
+                        if (!isSameTrack)
                         {
-                            LyricOffsetMs = 0;
+                            string songKey = $"{track.Artist}:::{track.Title}".Trim().ToLowerInvariant();
+                            if (!string.IsNullOrWhiteSpace(track.Title) && _songOffsets.TryGetValue(songKey, out int customOffset))
+                            {
+                                LyricOffsetMs = customOffset;
+                            }
+                            else
+                            {
+                                LyricOffsetMs = 0;
+                            }
                         }
                         _baseTrackPosition = track.Position;
                         if (IsPlaying) _playbackStopwatch.Restart();
@@ -1465,14 +1513,20 @@ namespace NotchWin.ViewModels
                             TriggerSongIntroTitle();
                         }
 
-                        var currentEst = _baseTrackPosition + _playbackStopwatch.Elapsed;
-                        var drift = Math.Abs((currentEst - track.Position).TotalSeconds);
-                        // Tightly synchronize playback position: snap if drift exceeds 350ms
-                          if (drift > 0.35)
+                        var currentEst = GetEstimatedPlaybackPosition();
+                        double signedDeltaSec = (track.Position - currentEst).TotalSeconds;
+                        double drift = Math.Abs(signedDeltaSec);
+                        // Tightly synchronize playback position: snap if drift > 180ms, gently converge 50-180ms residual offsets
+                        if (drift > 0.18)
                         {
                             _baseTrackPosition = track.Position;
                             _playbackStopwatch.Restart();
                             Position = track.Position;
+                        }
+                        else if (drift > 0.05)
+                        {
+                            _baseTrackPosition = currentEst + TimeSpan.FromSeconds(signedDeltaSec * 0.5);
+                            _playbackStopwatch.Restart();
                         }
                     }
                     
@@ -1871,6 +1925,17 @@ namespace NotchWin.ViewModels
 
 
 
+        private TimeSpan GetEstimatedPlaybackPosition()
+        {
+            if (!_playbackStopwatch.IsRunning || _playbackRate <= 0.05)
+                return _baseTrackPosition;
+
+            long scaledTicks = Math.Abs(_playbackRate - 1.0) < 0.001
+                ? _playbackStopwatch.Elapsed.Ticks
+                : (long)(_playbackStopwatch.Elapsed.Ticks * _playbackRate);
+            return _baseTrackPosition + TimeSpan.FromTicks(scaledTicks);
+        }
+
         public Func<bool>? ShouldRenderHighFrequency { get; set; }
 
         private void OnTimelineTimerTick(object? sender, EventArgs e)
@@ -1904,11 +1969,11 @@ namespace NotchWin.ViewModels
 
             if (!IsSeeking && IsPlaying && HasMedia && Duration > TimeSpan.Zero)
             {
-                if (Position < Duration)
+                var exactPosition = GetEstimatedPlaybackPosition();
+                if (exactPosition > Duration) exactPosition = Duration;
+                if (exactPosition < TimeSpan.Zero) exactPosition = TimeSpan.Zero;
+                if (exactPosition != Position)
                 {
-                    var exactPosition = _baseTrackPosition + _playbackStopwatch.Elapsed;
-                    if (exactPosition > Duration) exactPosition = Duration;
-                    if (exactPosition < TimeSpan.Zero) exactPosition = TimeSpan.Zero;
                     Position = exactPosition;
                 }
             }
@@ -2351,6 +2416,16 @@ namespace NotchWin.ViewModels
             {
                 if (ActiveLyricProgress != 0.0) ActiveLyricProgress = 0.0;
                 if (ActiveBackgroundLyricProgress != 0.0) ActiveBackgroundLyricProgress = 0.0;
+
+                TimeSpan interludeEnd = line.EndTime
+                    ?? (bestIdx + 1 < LyricsLines.Count
+                        ? LyricsLines[bestIdx + 1].Time
+                        : (Duration > line.Time ? Duration : line.Time + TimeSpan.FromSeconds(5)));
+
+                if (line.UpdateCountdown(effectivePos, interludeEnd))
+                {
+                    NotifyInterludeDotsChanged();
+                }
                 return;
             }
 
@@ -2545,9 +2620,12 @@ namespace NotchWin.ViewModels
 
                 if (result.IsSynced)
                 {
-                    if (result.Lines.Count > 0 && result.Lines[0].Time.TotalSeconds >= 5.0)
+                    if (result.Lines.Count > 0 && result.Lines[0].Time.TotalSeconds >= 4.5)
                     {
-                        LyricsLines.Add(new LyricsLineViewModel(TimeSpan.Zero, "•••", isInterlude: true));
+                        LyricsLines.Add(new LyricsLineViewModel(TimeSpan.Zero, "•••", isInterlude: true)
+                        {
+                            EndTime = result.Lines[0].Time
+                        });
                     }
 
                     for (int i = 0; i < result.Lines.Count; i++)
@@ -2653,6 +2731,7 @@ namespace NotchWin.ViewModels
                     }
 
                     FoldOverlappingBackgroundLines();
+                    InsertInstrumentalInterludes();
                 }
                 else
                 {
@@ -2687,9 +2766,12 @@ namespace NotchWin.ViewModels
 
             OnPropertyChanged(nameof(CurrentLyricLine));
             OnPropertyChanged(nameof(IsActiveLyricInterlude));
+            OnPropertyChanged(nameof(CollapsedInterludeNextLyric));
+            OnPropertyChanged(nameof(HasCollapsedInterludeNextLyric));
             OnPropertyChanged(nameof(IsCollapsedLyricsActive));
             OnPropertyChanged(nameof(IsCollapsedKaraokeActive));
             OnPropertyChanged(nameof(CollapsedDisplayLyricText));
+            NotifyInterludeDotsChanged();
         }
 
         [RelayCommand]
@@ -3059,11 +3141,14 @@ namespace NotchWin.ViewModels
 
 
                 OnPropertyChanged(nameof(IsActiveLyricInterlude));
+                OnPropertyChanged(nameof(CollapsedInterludeNextLyric));
+                OnPropertyChanged(nameof(HasCollapsedInterludeNextLyric));
                 OnPropertyChanged(nameof(IsCollapsedKaraokeActive));
 
 
 
                 OnPropertyChanged(nameof(CollapsedDisplayLyricText));
+                NotifyInterludeDotsChanged();
 
 
 
@@ -3534,9 +3619,8 @@ namespace NotchWin.ViewModels
 
 
             var target = TimeSpan.FromSeconds(seconds);
-
-
-
+            _lastSeekTarget = target;
+            _suppressStalePositionSyncUntilUtc = DateTime.UtcNow.AddMilliseconds(800);
             _baseTrackPosition = target;
             if (IsPlaying) _playbackStopwatch.Restart();
             else _playbackStopwatch.Reset();
@@ -3561,6 +3645,73 @@ namespace NotchWin.ViewModels
         private static readonly Regex OverlapNonWordRegex = new(
             @"[^\p{L}\p{N}\s']+",
             RegexOptions.Compiled);
+
+        private void InsertInstrumentalInterludes()
+        {
+            for (int i = 0; i < LyricsLines.Count - 1; i++)
+            {
+                var curr = LyricsLines[i];
+                var next = LyricsLines[i + 1];
+
+                if (curr.IsInterlude)
+                {
+                    if (next.IsInterlude)
+                    {
+                        LyricsLines.RemoveAt(i + 1);
+                        i--;
+                        continue;
+                    }
+                    curr.EndTime ??= next.Time;
+                    continue;
+                }
+
+                if (next.IsInterlude)
+                {
+                    next.EndTime ??= (i + 2 < LyricsLines.Count ? LyricsLines[i + 2].Time : null);
+                    continue;
+                }
+
+                TimeSpan singEnd;
+                bool hasExplicitEnd = false;
+                if (curr.EndTime.HasValue && curr.EndTime.Value > curr.Time)
+                {
+                    singEnd = curr.EndTime.Value;
+                    hasExplicitEnd = true;
+                }
+                else if (curr.HasSyllables && curr.Syllables[^1].EndTime > curr.Time)
+                {
+                    singEnd = curr.Syllables[^1].EndTime;
+                    hasExplicitEnd = true;
+                }
+                else
+                {
+                    string txt = curr.Text?.Trim() ?? string.Empty;
+                    bool isCjk = Regex.IsMatch(txt, @"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7a3]");
+                    double units = isCjk
+                        ? Regex.Replace(txt, @"\s+", "").Length * 0.55
+                        : txt.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length;
+                    double estSingSec = Math.Clamp(1.4 + units * 0.42 + (curr.HasBackgroundText ? 1.0 : 0.0), 2.4, 6.2);
+                    singEnd = curr.Time + TimeSpan.FromSeconds(estSingSec);
+                }
+
+                double silentGapSec = (next.Time - singEnd).TotalSeconds;
+                double thresholdSec = hasExplicitEnd ? 3.8 : 4.5;
+                if (silentGapSec >= thresholdSec)
+                {
+                    TimeSpan interludeStart = hasExplicitEnd
+                        ? singEnd + TimeSpan.FromMilliseconds(350)
+                        : singEnd;
+                    if (interludeStart < next.Time)
+                    {
+                        LyricsLines.Insert(i + 1, new LyricsLineViewModel(interludeStart, "•••", isInterlude: true)
+                        {
+                            EndTime = next.Time
+                        });
+                        i++;
+                    }
+                }
+            }
+        }
 
         /// <summary>
         /// Melipat baris echo/ad-lib yang waktunya tumpang tindih ke sub-baris BackgroundText baris utama sebelumnya,
